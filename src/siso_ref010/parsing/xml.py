@@ -318,7 +318,12 @@ class EntityTypeXmlParser:
         return cls.from_bytes(source.read_bytes())
 
     @classmethod
-    def from_bytes(cls, xml_bytes: bytes) -> EntityTypeStandard:
-        """Parse XML bytes and retain their exact SHA-256 digest."""
-        standard = cls.from_string(xml_bytes.decode("utf-8-sig"))
-        return standard.model_copy(update={"source_sha256": sha256(xml_bytes).hexdigest()})
+    def from_bytes(cls, xml_bytes: bytes | bytearray | memoryview) -> EntityTypeStandard:
+        """Parse UTF-8 XML and retain the SHA-256 digest of its original bytes.
+
+        Non-bytes inputs are copied once so decoding and hashing see the same data,
+        including when a memoryview selects a non-contiguous slice.
+        """
+        payload = xml_bytes if isinstance(xml_bytes, bytes) else memoryview(xml_bytes).tobytes()
+        standard = cls.from_string(payload.decode("utf-8-sig"))
+        return standard.model_copy(update={"source_sha256": sha256(payload).hexdigest()})

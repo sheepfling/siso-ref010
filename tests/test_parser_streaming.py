@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from siso_ref010.models.standard import EntityTypeStandard
 from siso_ref010.parsing import EntityTypeXmlParser, ParseError
 from siso_ref010.parsing.xml import _XmlTextStream
 from siso_ref010.snapshots import available_snapshot_versions, read_snapshot_bytes
@@ -32,6 +33,40 @@ def test_streamed_model_matches_original_tree_parser(version: int) -> None:
     assert hashlib.sha256(standard.model_dump_json().encode()).hexdigest() == expected
     assert standard.xml_parse_succeeded is True
     assert standard.date is not None
+
+
+def test_from_bytes_accepts_contiguous_and_strided_buffers() -> None:
+    payload = '<ebv title="Café"/>'.encode("utf-8-sig")
+    padded = bytearray(2 * len(payload))
+    padded[::2] = payload
+    expected = EntityTypeXmlParser.from_bytes(payload)
+    digest = hashlib.sha256(payload).hexdigest()
+
+    for source in (bytearray(payload), memoryview(payload), memoryview(padded)[::2]):
+        actual = EntityTypeXmlParser.from_bytes(source)
+        assert actual == expected
+        assert actual.source_sha256 == digest
+
+
+@pytest.mark.parametrize("use_memoryview", [False, True])
+def test_from_bytes_hashes_the_same_snapshot_it_parsed(
+    monkeypatch: pytest.MonkeyPatch, use_memoryview: bool
+) -> None:
+    payload = b'<ebv title="A"/>'
+    data = bytearray(payload)
+    source = memoryview(data) if use_memoryview else data
+    original = EntityTypeXmlParser.from_string
+    expected = original(payload.decode()).model_copy(
+        update={"source_sha256": hashlib.sha256(payload).hexdigest()}
+    )
+
+    def mutate_buffer_after_decode(_cls: type[EntityTypeXmlParser], text: str) -> EntityTypeStandard:
+        data[data.index(b"A")] = ord("B")
+        return original(text)
+
+    monkeypatch.setattr(EntityTypeXmlParser, "from_string", classmethod(mutate_buffer_after_decode))
+    assert EntityTypeXmlParser.from_bytes(source) == expected
+    assert data == b'<ebv title="B"/>'
 
 
 def _table(name: str, value: str = "1") -> str:

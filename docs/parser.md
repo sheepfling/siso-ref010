@@ -23,9 +23,12 @@ catalog = ReferenceCatalog(standard)  # Optional lookup projection
 `from_file()` accepts a string or any `os.PathLike[str]` value. File paths are
 normalized to `Path` inside the package.
 
-Use `EntityTypeXmlParser.from_string(xml)` for in-memory parsing. Namespaced and
-unnamespaced `<ebv>` documents are accepted. DTD and entity declarations are
-rejected.
+For in-memory parsing, pass text to `EntityTypeXmlParser.from_string(xml)` or
+UTF-8 data to `EntityTypeXmlParser.from_bytes(xml)`. The latter accepts `bytes`,
+`bytearray`, and `memoryview`, with or without a UTF-8 BOM, and records the
+SHA-256 of the original bytes. For a buffer other than `bytes`, the parser takes
+one copy and uses it for both decoding and hashing. Namespaced and unnamespaced
+`<ebv>` documents are accepted. DTD and entity declarations are rejected.
 
 Completed enumeration tables and entity branches are projected incrementally,
 so their temporary XML subtrees can be released before the whole document is
