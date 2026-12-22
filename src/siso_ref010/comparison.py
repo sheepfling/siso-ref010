@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from ._entity_inputs import complete_entity
 from ._version import __version__
 from .catalog import ReferenceCatalog
 from .inspection import (
@@ -1435,14 +1436,14 @@ def compare_editions(
 
 
 def entity_history(
-    entity: EntityType | str,
+    entity: EntityType | tuple[int, ...] | str,
     *,
     source: StandardSource = BUNDLED_STANDARD_SOURCE,
     versions: Iterable[int] | None = None,
 ) -> ValueHistory:
     """Return the effective lookup result for one entity code in each selected edition."""
     selected = _select_versions(source, versions)
-    parsed = entity if isinstance(entity, EntityType) else EntityType.from_string(entity)
+    parsed = complete_entity(entity)
     values = parsed.as_tuple()
     points: list[HistoryPoint] = []
     for version in selected:

@@ -22,9 +22,42 @@ version; consumers should ignore unknown additive fields.
 from siso_ref010 import SisoRef010API
 
 api = SisoRef010API()
-entity = api.describe("1.3.153.6.4.2.0")
+fields = (1, 3, 153, 6, 4, 2, 0)
+entity = api.describe(fields)
 print(entity.description)
 ```
+
+## Start with the data you have
+
+Use a tuple for ordered fields or an `EntityType` for named fields. Both forms
+use the same DIS field widths. The following examples use the same entity.
+
+```python
+from siso_ref010 import EntityType, SisoRef010API
+
+api = SisoRef010API.bundled(37)
+code = EntityType(kind=1, domain=3, country=153, category=6, subcategory=4, specific=2, extra=0)
+details = api.describe(code)
+assert api.describe_key(code.to_key()) == details
+assert api.describe_bytes(code.to_bytes()) == details
+assert api.describe("1.3.153.6.4.2.0") == details
+```
+
+| Input | How to use it |
+| --- | --- |
+| Seven fields in DIS order | `api.describe((1, 3, 153, 6, 4, 2, 0))` |
+| Signed or unsigned 64-bit packed key | `api.describe_key(key)` |
+| Eight bytes in network order | `api.describe_bytes(data)` |
+| Contiguous prefix | `api.resolve_entity((1, 3, 153))` |
+| Choices below a prefix | `api.choices("categories", (1, 3, 153))` |
+| Independent fields | `api.query_entities(country=153, category=6)` |
+| Enumeration UID and value | `api.resolve_enumeration_value(4, 1)` |
+
+`describe()`, `encode_entity()` and `entity_history()` require all seven fields.
+`resolve_entity()` and `explain_entity()` also accept shorter tuples or an
+`EntityTypePrefix`. Leave trailing fields out of a tuple to request a prefix.
+For example, `(1, 3, 153, 6, 4, 2)` omits extra. Appending zero explicitly
+supplies an unspecified extra. Use `query_entities()` to skip an earlier field.
 
 ## Choose an edition
 
@@ -65,6 +98,11 @@ discovery.
 
 `describe()` requires a complete seven-field entity code. Use `resolve_entity()`
 or `explain_entity()` when you have a shorter prefix.
+
+For a display label, use `api.describe(code).description`. The catalog's
+`qualified_description` labels missing source rows as unknown, even for a zero
+such as `Unknown extra 0`. Use `api.explain_entity(code).resolution` to distinguish
+an unspecified zero from an unrecognized value.
 
 Resolution results distinguish exact, partial, unspecified, unknown, and
 ambiguous values. An ambiguous lookup returns its candidates instead of

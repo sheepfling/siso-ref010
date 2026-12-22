@@ -15,6 +15,7 @@ from typing import Final, cast
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
+from ._entity_inputs import complete_entity, numeric_prefix
 from ._paths import PathInput, normalize_path
 from ._version import __version__
 from .catalog import ReferenceCatalog
@@ -93,17 +94,9 @@ class EntityEncoding(ResultModel):
         return self.wire_bytes.hex()
 
 
-def encode_entity(entity: EntityType | str) -> EntityEncoding:
+def encode_entity(entity: EntityType | tuple[int, ...] | str) -> EntityEncoding:
     """Parse/validate an entity and expose its encoding without loading a catalog."""
-    if isinstance(entity, str):
-        return EntityEncoding(entity=EntityType.from_string(entity))
-    if not isinstance(cast(object, entity), EntityType):
-        raise SisoRef010TypeError(
-            "entity must be a EntityType or a seven-field string",
-            code="invalid_entity_type",
-            context={"received_type": type(entity).__name__, "expected": "EntityType or str"},
-        )
-    return EntityEncoding(entity=entity)
+    return EntityEncoding(entity=complete_entity(entity))
 
 
 def decode_key(key: int | str) -> EntityEncoding:
@@ -293,13 +286,15 @@ class BundledEdition(ResultModel):
     source_byte_length: int
 
 
-def _validated_prefix(value: object) -> EntityTypePrefix | None:
+def _validated_prefix(value: EntityTypePrefix | tuple[int, ...] | None) -> EntityTypePrefix | None:
     if value is None or isinstance(value, EntityTypePrefix):
         return value
+    if isinstance(cast(object, value), tuple):
+        return numeric_prefix(value)
     raise SisoRef010TypeError(
-        "prefix must be an EntityTypePrefix or None",
+        "prefix must be an EntityTypePrefix, a field tuple, or None",
         code="invalid_entity_prefix_type",
-        context={"received_type": type(value).__name__, "expected": "EntityTypePrefix or None"},
+        context={"received_type": type(value).__name__, "expected": "EntityTypePrefix, tuple or None"},
     )
 
 
@@ -413,7 +408,7 @@ class SisoRef010API:
     @classmethod
     def entity_history(
         cls,
-        entity: EntityType | str,
+        entity: EntityType | tuple[int, ...] | str,
         *,
         source: StandardSource | None = None,
         versions: Iterable[int] | None = None,
@@ -479,8 +474,9 @@ class SisoRef010API:
             )
         return self._inspector
 
-    def describe(self, entity: EntityType | str) -> EntityDescription:
-        item = encode_entity(entity).entity
+    def describe(self, entity: EntityType | tuple[int, ...] | str) -> EntityDescription:
+        """Describe a complete entity supplied as a model, seven integers in a tuple, or dotted text."""
+        item = complete_entity(entity)
         return EntityDescription(
             entity=item,
             description=self._catalog.get_description_of(item),
@@ -490,7 +486,17 @@ class SisoRef010API:
             domain_name=self._catalog.get_domain_name(item),
         )
 
-    def explain_entity(self, entity: EntityType | EntityTypePrefix | str) -> EntityExplanation:
+    def describe_key(self, key: int) -> EntityDescription:
+        """Describe a signed or unsigned packed 64-bit Entity Type key."""
+        return self.describe(EntityType.from_key(key))
+
+    def describe_bytes(self, value: bytes) -> EntityDescription:
+        """Describe the eight bytes of a DIS Entity Type field in network order."""
+        return self.describe(EntityType.from_bytes(value))
+
+    def explain_entity(
+        self, entity: EntityType | EntityTypePrefix | tuple[int, ...] | str
+    ) -> EntityExplanation:
         """Explain a full code or prefix and explicitly report unresolved components."""
         resolution = self.resolve_entity(entity)
         labels = tuple(row.description for row in resolution.matched_path if row.description)
@@ -503,11 +509,13 @@ class SisoRef010API:
             resolution=resolution,
         )
 
-    def resolve_entity(self, entity: EntityType | EntityTypePrefix | str) -> EntityResolution:
+    def resolve_entity(
+        self, entity: EntityType | EntityTypePrefix | tuple[int, ...] | str
+    ) -> EntityResolution:
         """Resolve a code or contiguous prefix with explicit match semantics.
 
-        Dotted strings may contain one through seven unsigned decimal fields.
-        Strings with fewer than seven fields are interpreted as prefixes.
+        Tuples and dotted strings accept one through seven fields. Shorter
+        inputs are prefixes. An explicit zero counts as a supplied field.
         """
         if isinstance(entity, str):
             parts = entity.split(".")
@@ -519,11 +527,13 @@ class SisoRef010API:
                 fields = EntityType.from_string(entity).as_tuple()
         elif isinstance(entity, EntityType):
             fields = entity.as_tuple()
+        elif isinstance(entity, tuple):
+            fields = numeric_prefix(entity).values
         elif isinstance(cast(object, entity), EntityTypePrefix):
             fields = tuple(entity.values)
         else:
             raise SisoRef010TypeError(
-                "entity must be an EntityType, EntityTypePrefix, or dotted code/prefix string",
+                "entity must be an EntityType, EntityTypePrefix, field tuple, or dotted code/prefix string",
                 code="invalid_entity_resolution_input",
                 context={"received_type": type(entity).__name__},
             )
@@ -722,7 +732,9 @@ class SisoRef010API:
             offset=offset,
         )
 
-    def choices(self, collection: Collection | str, prefix: EntityTypePrefix | None = None) -> Choices:
+    def choices(
+        self, collection: Collection | str, prefix: EntityTypePrefix | tuple[int, ...] | None = None
+    ) -> Choices:
         """List choices beneath a validated entity-field prefix."""
         kind = Collection(collection)
         prefix = _validated_prefix(prefix)

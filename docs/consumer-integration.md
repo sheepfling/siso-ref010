@@ -25,7 +25,7 @@ seven-field code:
     from siso_ref010.inspection import ResolutionStatus
 
     api = SisoRef010API.bundled(37)
-    code = EntityType.from_string("1.2.225.1.3.3.4")
+    code = EntityType(1, 2, 225, 1, 3, 3, 4)
     result = api.explain_entity(code)
     resolution = result.resolution
 

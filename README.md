@@ -27,9 +27,15 @@ The same lookup through the supported Python API:
 from siso_ref010 import SisoRef010API
 
 api = SisoRef010API()
-entity = api.describe("1.3.153.6.4.2.0")
+fields = (1, 3, 153, 6, 4, 2, 0)
+entity = api.describe(fields)
 print(entity.description)
 ```
+
+Pass the seven DIS fields in order (kind, domain, country, category, subcategory,
+specific, extra). You can also pass an `EntityType` or dotted string. For a packed
+integer or the eight bytes of an Entity Type field, use `api.describe_key(key)`
+or `api.describe_bytes(data)`. For a shorter prefix, use `api.resolve_entity((1, 3, 153))`.
 
 To discover editions without loading their XML, run
 `python -m siso_ref010 versions` or use `SisoRef010API.bundled_editions()` for

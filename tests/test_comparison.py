@@ -99,6 +99,10 @@ def comparison_source() -> MemorySource:
 
 def test_entity_history_reports_presence_and_effective_description(comparison_source: MemorySource) -> None:
     history = SisoRef010API.entity_history("1.1.1.2.4.0.0", source=comparison_source, versions=(1, 2))
+    assert (
+        SisoRef010API.entity_history((1, 1, 1, 2, 4, 0, 0), source=comparison_source, versions=(1, 2))
+        == history
+    )
     assert history.kind == "entity"
     assert [point.present for point in history.points] == [True, True]
     assert history.points[0].description == "Old category"
