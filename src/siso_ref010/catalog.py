@@ -438,3 +438,10 @@ class ReferenceCatalog:
                 context={"entity": entity, "candidate_descriptions": labels},
             )
         return {entity: labels[0] for entity, labels in matches.items()}
+
+
+__all__ = [
+    "BUNDLED_STANDARD_VERSION",
+    "BUNDLED_STANDARD_VERSIONS",
+    "ReferenceCatalog",
+]

@@ -54,13 +54,13 @@ from .snapshots import available_snapshot_editions
 from .sources import BUNDLED_STANDARD_SOURCE, BundledStandardSource, StandardSource
 
 
-class ResultModel(BaseModel):
+class _ResultModel(BaseModel):
     """Immutable API result with Pydantic-backed JSON serialization."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
-class EntityEncoding(ResultModel):
+class EntityEncoding(_ResultModel):
     """An entity's exact wire/key representation. JSON keys are decimal strings."""
 
     entity: EntityType
@@ -123,7 +123,7 @@ class EntityDescription(EntityEncoding):
     domain_name: str
 
 
-class SearchHit(ResultModel):
+class SearchHit(_ResultModel):
     entity: EntityType
     description: str | None
     candidate_descriptions: tuple[str, ...] = ()
@@ -134,7 +134,7 @@ class SearchHit(ResultModel):
         return len(self.candidate_descriptions) > 1
 
 
-class SearchResults(ResultModel):
+class SearchResults(_ResultModel):
     query: str
     total: int
     hits: tuple[SearchHit, ...]
@@ -151,7 +151,7 @@ class SearchResults(ResultModel):
         return len(self.hits) < self.total
 
 
-class EntityQueryResults(ResultModel):
+class EntityQueryResults(_ResultModel):
     """A page of source entity records matching structured field filters."""
 
     title: str
@@ -180,7 +180,7 @@ class EntityQueryResults(ResultModel):
         return self.offset + len(self.values) < self.total
 
 
-class EntityQueryWarmup(ResultModel):
+class EntityQueryWarmup(_ResultModel):
     """Summary of a structured-query backend warmup for one edition."""
 
     title: str
@@ -200,7 +200,7 @@ class EnumerationNameStatus(StrEnum):
     AMBIGUOUS_VALUE = "ambiguous_value"
 
 
-class EnumerationNameResolution(ResultModel):
+class EnumerationNameResolution(_ResultModel):
     """Range-aware value results grouped by UID for an exact table name."""
 
     name: str
@@ -246,13 +246,13 @@ _PARENT_COUNTS: Final = MappingProxyType(
 )
 
 
-class Choice(ResultModel):
+class Choice(_ResultModel):
     value: EntityFieldCode
     description: str
     ambiguous: bool = False
 
 
-class CatalogCounts(ResultModel):
+class CatalogCounts(_ResultModel):
     countries: int
     kinds: int
     domains: int
@@ -260,13 +260,13 @@ class CatalogCounts(ResultModel):
     subcategories: int
 
 
-class Choices(ResultModel):
+class Choices(_ResultModel):
     collection: Collection
     parents: tuple[EntityFieldCode, ...]
     items: tuple[Choice, ...] = Field(serialization_alias="choices")
 
 
-class CatalogInfo(ResultModel):
+class CatalogInfo(_ResultModel):
     """Package and selected-edition details; source terms remain in the XML."""
 
     version: str
@@ -276,14 +276,14 @@ class CatalogInfo(ResultModel):
     counts: CatalogCounts
 
 
-class BundledStandards(ResultModel):
+class BundledStandards(_ResultModel):
     """Discoverable list of bundled standards and the default selection."""
 
     default_version: int
     versions: tuple[int, ...]
 
 
-class BundledEdition(ResultModel):
+class BundledEdition(_ResultModel):
     """Lightweight source metadata for one indexed bundled edition."""
 
     version: int
@@ -801,6 +801,9 @@ __all__ = [
     "decode_key",
     "CatalogInfo",
     "CatalogCounts",
+    "BundledEdition",
     "BundledStandards",
+    "EnumerationNameResolution",
+    "EnumerationNameStatus",
     "EntityExplanation",
 ]

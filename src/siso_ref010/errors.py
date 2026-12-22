@@ -30,3 +30,11 @@ class SisoRef010TypeError(SisoRef010Error, TypeError):
 
 class SisoRef010IndexError(SisoRef010Error, IndexError):
     """Unavailable result index with machine-readable context."""
+
+
+__all__ = [
+    "SisoRef010Error",
+    "SisoRef010IndexError",
+    "SisoRef010TypeError",
+    "SisoRef010ValueError",
+]

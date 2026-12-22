@@ -14,3 +14,16 @@ EntityKey = NewType("EntityKey", int)
 EntityFieldCode: TypeAlias = (
     KindCode | DomainCode | CountryCode | CategoryCode | SubcategoryCode | SpecificCode | ExtraCode
 )
+
+
+__all__ = [
+    "CategoryCode",
+    "CountryCode",
+    "DomainCode",
+    "EntityFieldCode",
+    "EntityKey",
+    "ExtraCode",
+    "KindCode",
+    "SpecificCode",
+    "SubcategoryCode",
+]

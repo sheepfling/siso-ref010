@@ -135,3 +135,13 @@ def read_snapshot_bytes(version: int) -> bytes:
     if len(payload) != edition.size or sha256(payload).hexdigest() != edition.sha256:
         raise SnapshotIntegrityError(f"SISO-REF-010 v{version} checksum mismatch")
     return payload
+
+
+__all__ = [
+    "SnapshotEdition",
+    "SnapshotIndex",
+    "SnapshotIntegrityError",
+    "available_snapshot_editions",
+    "available_snapshot_versions",
+    "read_snapshot_bytes",
+]

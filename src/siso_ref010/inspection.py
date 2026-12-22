@@ -12,6 +12,7 @@ from typing import Literal, TypeAlias, cast
 
 from pydantic import BaseModel, ConfigDict, computed_field
 
+from ._references import referenced_tables
 from ._version import __version__
 from .errors import SisoRef010ValueError
 from .models.standard import (
@@ -22,9 +23,8 @@ from .models.standard import (
     SourceInfo,
     TableAnnotation,
 )
-from .projection import _referenced_tables  # pyright: ignore[reportPrivateUsage]
 
-SourceOccurrence: TypeAlias = tuple[str, int | None, str | None]
+_SourceOccurrence: TypeAlias = tuple[str, int | None, str | None]
 
 
 class EditionValueKind(StrEnum):
@@ -648,7 +648,7 @@ def _walk_entity_records(
     """Traverse source rows without constructing result models."""
     if entry.tag == "subcategory_xref":
         raw_uid = entry.source.get("xref")
-        tables = _referenced_tables(raw_uid, enumerations_by_uid)
+        tables = referenced_tables(raw_uid, enumerations_by_uid)
         for table in tables:
             for row in table.entries:
                 label = row.description or f"<{row.tag}>"
@@ -1245,8 +1245,8 @@ class EditionInspector:
                     source_table_name=" / ".join(names),
                 )
 
-        source_locations: dict[str, list[SourceOccurrence]] = {}
-        source_uid_locations: dict[str, list[SourceOccurrence]] = {}
+        source_locations: dict[str, list[_SourceOccurrence]] = {}
+        source_uid_locations: dict[str, list[_SourceOccurrence]] = {}
         row_records: list[tuple[ReferenceEntry, str, int | None, str | None]] = []
         enum_uids = set(tables_by_uid)
         for table in self.standard.enumerations:
@@ -1306,7 +1306,7 @@ class EditionInspector:
             _check_overlaps(branch.categories, branch_location, add)
 
         def common_table_context(
-            occurrences: list[SourceOccurrence],
+            occurrences: list[_SourceOccurrence],
         ) -> tuple[int | None, str | None]:
             contexts = {(uid, name) for _, uid, name in occurrences}
             table_uids = {uid for uid, _ in contexts}
@@ -2145,3 +2145,40 @@ def _entity_depth(value: EditionValue) -> int:
     if value.value is None and value.value_min is not None:
         return len(value.hierarchy_codes) + 1
     return len(value.hierarchy_codes)
+
+
+__all__ = [
+    "DiagnosticSeverity",
+    "EditionAudit",
+    "EditionDiagnostic",
+    "EditionDiagnosticGroup",
+    "EditionDiagnostics",
+    "EditionExampleKind",
+    "EditionIdentity",
+    "EditionIdentityDiagnostics",
+    "EditionIdentityGroup",
+    "EditionInspectionExample",
+    "EditionInspector",
+    "EditionReport",
+    "EditionSearchHit",
+    "EditionSearchResults",
+    "EditionSemanticCheck",
+    "EditionSummary",
+    "EditionTableResults",
+    "EditionUUIDResults",
+    "EditionValidation",
+    "EditionValue",
+    "EditionValueKind",
+    "EditionValueResults",
+    "EntityExplanation",
+    "EntityResolution",
+    "EnumerationTableInfo",
+    "EnumerationValueResolution",
+    "EnumerationValueStatus",
+    "IdentityClassification",
+    "ProvenanceStatus",
+    "ResolutionMatchMode",
+    "ResolutionStatus",
+    "SemanticCheckStatus",
+    "ValidationStatus",
+]

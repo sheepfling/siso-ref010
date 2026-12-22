@@ -11,6 +11,13 @@ functions, and the `SisoRef010Error` exception family. They are listed in
 reporting details from their corresponding modules; those specialized contracts
 are outside the top-level compatibility promise.
 
+Each public module lists its supported names in `__all__`, including intentional
+re-exports. Import from the module that defines a name or explicitly re-exports
+it. For example, use `from siso_ref010.cli import main` for the CLI entry point.
+Modules and helpers with a leading underscore are internal. Ordinary dependency
+imports keep their conventional names. Visibility describes support and does
+not restrict runtime access.
+
 Within the `0.1.x` release line, the supported Python names, behavior, and
 documented result attributes remain compatible. Additive changes are allowed;
 an incompatible change requires a new minor version and migration notes. CLI
@@ -61,7 +68,7 @@ discovery.
 | List valid hierarchy choices | `api.choices(collection, prefix)` |
 | Explain the source rows behind a code | `api.explain_entity(code)` |
 | Inspect edition tables, rows, and diagnostics | `api.inspector` |
-| Resolve an enumeration by name | `api.resolve_enumeration("PDU Type", 1)` |
+| Resolve an enumeration by name | `api.resolve_enumeration("DIS-PDU Type", 1)` |
 
 `describe()` requires a complete seven-field entity code. Use `resolve_entity()`
 or `explain_entity()` when you have a shorter prefix.

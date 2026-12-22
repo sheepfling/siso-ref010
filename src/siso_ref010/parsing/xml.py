@@ -20,6 +20,8 @@ from ..models.standard import (
     TableAnnotation,
 )
 
+__all__ = ["EntityTypeXmlParser", "ParseError"]
+
 
 class ParseError(SisoRef010ValueError):
     """Malformed XML or a record that cannot be read from the standard."""

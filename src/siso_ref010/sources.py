@@ -32,3 +32,10 @@ class BundledStandardSource:
 
 
 BUNDLED_STANDARD_SOURCE = BundledStandardSource()
+
+
+__all__ = [
+    "BUNDLED_STANDARD_SOURCE",
+    "BundledStandardSource",
+    "StandardSource",
+]

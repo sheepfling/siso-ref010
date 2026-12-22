@@ -35,9 +35,9 @@ from ..inspection import (
 from ..models.entity import EntityTypePrefix
 from ..reporting import render_markdown, render_terminal
 from ..sources import BUNDLED_STANDARD_SOURCE
-from .arguments import build_parser
-from .output import error_type, write_json_error, write_json_result
-from .text import (
+from ._arguments import build_parser
+from ._output import error_type, write_json_error, write_json_result
+from ._text import (
     print_diff_detail_text,
     print_diff_text,
     print_entity_query_text,

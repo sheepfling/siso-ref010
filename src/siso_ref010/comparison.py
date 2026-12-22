@@ -79,11 +79,11 @@ IdentityDiagnosticCode = Literal[
 ]
 
 
-class ComparisonModel(BaseModel):
+class _ComparisonModel(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
-class ValueRecord(ComparisonModel):
+class ValueRecord(_ComparisonModel):
     """One value as exposed by an edition, with its source identity and metadata."""
 
     scope: RecordScope
@@ -112,7 +112,7 @@ class ValueRecord(ComparisonModel):
     annotations: tuple[TableAnnotation, ...] = ()
 
 
-class ChangeAssessment(ComparisonModel):
+class ChangeAssessment(_ComparisonModel):
     """Separate encoding, lookup, semantic, and application-level assessments."""
 
     wire_encoding: Compatibility = "not_assessed"
@@ -130,7 +130,7 @@ class ChangeAssessment(ComparisonModel):
         )
 
 
-class ChangeReference(ComparisonModel):
+class ChangeReference(_ComparisonModel):
     """Stable identity for a change that caused an inherited result."""
 
     scope: RecordScope
@@ -138,7 +138,7 @@ class ChangeReference(ComparisonModel):
     stable_id: str | None = None
 
 
-class EditionChange(ComparisonModel):
+class EditionChange(_ComparisonModel):
     """A changed value or source record between two editions."""
 
     action: ChangeAction
@@ -165,7 +165,7 @@ class EditionChange(ComparisonModel):
         return self.assessment.wire_encoding
 
 
-class ChangeCounts(ComparisonModel):
+class ChangeCounts(_ComparisonModel):
     added: int = 0
     removed: int = 0
     modified: int = 0
@@ -173,31 +173,31 @@ class ChangeCounts(ComparisonModel):
     recoded: int = 0
 
 
-class SourceHashes(ComparisonModel):
+class SourceHashes(_ComparisonModel):
     from_sha256: str = ""
     to_sha256: str = ""
 
 
-class AddedByScope(ComparisonModel):
+class AddedByScope(_ComparisonModel):
     entity_types: int = 0
     enumeration_values: int = 0
     enumeration_tables: int = 0
 
 
-class UnassessedMeaningCounts(ComparisonModel):
+class UnassessedMeaningCounts(_ComparisonModel):
     new_catalog_records: int = 0
     changed_base_uuid_relationships: int = 0
     other: int = 0
 
 
-class UnassessedAssessmentCounts(ComparisonModel):
+class UnassessedAssessmentCounts(_ComparisonModel):
     wire_encoding: int = 0
     identifier_resolution: int = 0
     semantic_meaning: int = 0
     application_migration: int = 0
 
 
-class EditionDiff(ComparisonModel):
+class EditionDiff(_ComparisonModel):
     """Complete audit report; use its methods for summary, concise, or queue views."""
 
     report_type: Literal["audit"] = "audit"
@@ -396,7 +396,7 @@ class EditionDiff(ComparisonModel):
         )
 
 
-class FieldDelta(ComparisonModel):
+class FieldDelta(_ComparisonModel):
     """One normalized field change with its old and new values."""
 
     name: str
@@ -404,7 +404,7 @@ class FieldDelta(ComparisonModel):
     after: object | None
 
 
-class ConciseRecord(ComparisonModel):
+class ConciseRecord(_ComparisonModel):
     scope: RecordScope
     stable_id: str | None = None
     label: str | None = None
@@ -422,7 +422,7 @@ class ConciseRecord(ComparisonModel):
     retired: bool | None = None
 
 
-class ConciseChange(ComparisonModel):
+class ConciseChange(_ComparisonModel):
     scope: RecordScope
     identifier: str
     stable_id: str | None = None
@@ -451,7 +451,7 @@ class ConciseChange(ComparisonModel):
         return self.assessment.wire_encoding
 
 
-class ConciseEditionDiff(ComparisonModel):
+class ConciseEditionDiff(_ComparisonModel):
     """Normalized change records without full source snapshots."""
 
     report_type: Literal["concise"] = "concise"
@@ -467,7 +467,7 @@ class ConciseEditionDiff(ComparisonModel):
     counts: ChangeCounts
 
 
-class EditionDiffSummary(ComparisonModel):
+class EditionDiffSummary(_ComparisonModel):
     """Bounded counts, assessment totals, and a short review preview."""
 
     report_type: Literal["summary"] = "summary"
@@ -498,7 +498,7 @@ class EditionDiffSummary(ComparisonModel):
     review_preview: tuple[ConciseChange, ...]
 
 
-class ReviewQueuePage(ComparisonModel):
+class ReviewQueuePage(_ComparisonModel):
     """One deterministic, pageable selection of changes for human review."""
 
     report_type: Literal["review_queue"] = "review_queue"
@@ -745,7 +745,7 @@ def _concise_record(record: ValueRecord | None) -> ConciseRecord | None:
     )
 
 
-class HistoryPoint(ComparisonModel):
+class HistoryPoint(_ComparisonModel):
     version: int
     present: bool
     match_status: ResolutionStatus | EnumerationValueStatus | None = None
@@ -761,7 +761,7 @@ class HistoryPoint(ComparisonModel):
     table_candidates: tuple[EnumerationTableInfo, ...] = ()
 
 
-class ValueHistory(ComparisonModel):
+class ValueHistory(_ComparisonModel):
     kind: Literal["entity", "enumeration"]
     target: str
     points: tuple[HistoryPoint, ...]
@@ -1546,3 +1546,42 @@ def _entity_prefix_matches(record: ValueRecord, prefix: tuple[int, ...]) -> bool
         and record.value_max is not None
         and record.value_min <= prefix[len(path)] <= record.value_max
     )
+
+
+__all__ = [
+    "AddedByScope",
+    "ApplicationMigration",
+    "ChangeAction",
+    "ChangeAssessment",
+    "ChangeCategory",
+    "ChangeCounts",
+    "ChangeOrigin",
+    "ChangeReasonCode",
+    "ChangeReference",
+    "ComparisonScope",
+    "Compatibility",
+    "ConciseChange",
+    "ConciseEditionDiff",
+    "ConciseRecord",
+    "DefaultQueueDisposition",
+    "EditionChange",
+    "EditionDiff",
+    "EditionDiffSummary",
+    "FieldDelta",
+    "HistoryPoint",
+    "IdentityDiagnosticCode",
+    "IdentityMatch",
+    "RecommendationCode",
+    "RecordScope",
+    "ReviewPriority",
+    "ReviewQueuePage",
+    "SemanticMeaning",
+    "SourceHashes",
+    "UnassessedAssessmentCounts",
+    "UnassessedMeaningCounts",
+    "ValueHistory",
+    "ValueRecord",
+    "compare_editions",
+    "entity_history",
+    "enumeration_history",
+]

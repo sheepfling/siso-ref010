@@ -369,3 +369,18 @@ def _raise_entity_validation_error(error: ValidationError) -> NoReturn:
             context={"field": field, "value": value, "minimum": 0, "maximum": maximum},
         ) from error
     raise error
+
+
+__all__ = [
+    "EntityDomain",
+    "EntityKind",
+    "EntityType",
+    "EntityTypePrefix",
+    "create_entity_domain_from_number",
+    "create_entity_domain_from_string",
+    "create_entity_kind_from_number",
+    "create_entity_kind_from_string",
+    "create_key",
+    "get_entity_domain_description",
+    "get_entity_kind_description",
+]
