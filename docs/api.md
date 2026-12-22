@@ -41,9 +41,10 @@ details = api.describe(code)
 assert api.describe_key(code.to_key()) == details
 assert api.describe_bytes(code.to_bytes()) == details
 assert api.describe("1.3.153.6.4.2.0") == details
-assert api.describe_fields(
-    kind=1, domain=3, country=153, category=6, subcategory=4, specific=2, extra=0
-) == details
+assert (
+    api.describe_fields(kind=1, domain=3, country=153, category=6, subcategory=4, specific=2, extra=0)
+    == details
+)
 ```
 
 | Input | How to use it |

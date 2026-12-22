@@ -29,7 +29,7 @@ from siso_ref010 import SisoRef010API
 api = SisoRef010API()
 fields = (1, 3, 153, 6, 4, 2, 0)
 result = api.describe(fields)
-print(result.description)          # F803 Tromp
+print(result.description)  # F803 Tromp
 print(result.display_description)  # Includes the hierarchy and unspecified extra
 ```
 
