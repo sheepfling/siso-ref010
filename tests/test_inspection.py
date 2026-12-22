@@ -117,6 +117,7 @@ def test_entity_explanation_matches_ranges_xrefs_and_generic_country() -> None:
     explanation = _inspector_api().explain_entity("1.1.153.2.5.5.0")
     assert explanation.entity == "1.1.153.2.5.5.0"
     assert explanation.description == "One specific"
+    assert explanation.path[1].entity is None  # A range has no single code.
     assert [row.description for row in explanation.path] == [
         "Generic category",
         "Ranged children",

@@ -4,6 +4,11 @@
 
 - Accept numeric field tuples for entity lookups, choices, encoding and history.
   Add `describe_key()` and `describe_bytes()` for packed keys and DIS Entity Type bytes.
+- Add named lookups, typed results, hierarchy navigation and enumeration browsing.
+  Support `kind` alongside the existing `entity_kind` filter.
+- Add ordered batch descriptions with optional per-item errors and a display label
+  that distinguishes missing zeros from unknown nonzero values. Keep legacy labels.
+- Keep packed keys through description search and decode only the requested hits.
 - Stream completed XML tables and entity branches to reduce cold-start memory while preserving the full source model, validation, ordering, and exact XML retrieval.
 - Share immutable change-request annotations within a parse, and add reproducible cold-start benchmarks with all-edition model-parity checks.
 - Compact validated source-model field tracking and share repeated XML tag strings without sharing mutable field sets.

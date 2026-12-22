@@ -14,6 +14,9 @@ from pydantic import BaseModel, ConfigDict, computed_field
 
 from ._version import __version__
 from .errors import SisoRef010ValueError
+from .models._inputs import EntityInput, typed_entity
+from .models._inputs import entity_fields as _entity_fields
+from .models.entity import EntityType, EntityTypePrefix
 from .models.standard import (
     EntityTypeStandard,
     EnumerationTable,
@@ -181,6 +184,13 @@ class EditionValue(BaseModel):
     reference_source: SourceInfo | None = None
 
     @property
+    def entity(self) -> EntityType | EntityTypePrefix | None:
+        """Return a scalar entity path. Ranges and enumeration rows have no single entity."""
+        if self.kind != EditionValueKind.ENTITY_TYPE or self.value is None or not self.hierarchy_codes:
+            return None
+        return typed_entity(self.hierarchy_codes)
+
+    @property
     def identity(self) -> str:
         """Return a stable best-effort key for comparing values across editions."""
         if self.uuid:
@@ -215,6 +225,11 @@ class EntityResolution(BaseModel):
     unspecified_components: tuple[str, ...]
     unresolved_components: tuple[str, ...]
     ambiguous_candidates: tuple[EditionValue, ...] = ()
+
+    @property
+    def entity(self) -> EntityType | EntityTypePrefix:
+        """The requested code, retaining unknown fields and the original prefix depth."""
+        return typed_entity(tuple(map(int, self.code.split("."))))
 
     @computed_field
     @property
@@ -430,6 +445,11 @@ class EntityExplanation(BaseModel):
     qualified_description: str
     path: tuple[EditionValue, ...]
     resolution: EntityResolution
+
+    @property
+    def typed_entity(self) -> EntityType | EntityTypePrefix:
+        """The typed counterpart to the dotted entity string."""
+        return self.resolution.entity
 
 
 class EditionDiagnostic(BaseModel):
@@ -928,8 +948,10 @@ class EditionInspector:
             limit=limit,
         )
 
-    def entity_path(self, entity_fields: tuple[int, ...]) -> tuple[EditionValue, ...]:
+    def entity_path(self, entity_fields: EntityInput) -> tuple[EditionValue, ...]:
         """Return entity hierarchy records that contribute to a seven-field code."""
+        if not isinstance(entity_fields, tuple):
+            entity_fields = _entity_fields(entity_fields)
         if not 4 <= len(entity_fields) <= 7:
             raise ValueError("entity_fields must contain four through seven hierarchy values")
         if any(
@@ -957,8 +979,10 @@ class EditionInspector:
                 matches.append(value)
         return tuple(sorted(matches, key=_entity_depth))
 
-    def resolve_entity(self, entity_fields: tuple[int, ...]) -> EntityResolution:
+    def resolve_entity(self, entity_fields: EntityInput) -> EntityResolution:
         """Resolve a full entity code or prefix without hiding unknown components."""
+        if not isinstance(entity_fields, tuple):
+            entity_fields = _entity_fields(entity_fields)
         if not 1 <= len(entity_fields) <= 7:
             raise ValueError("entity_fields must contain one through seven fields")
         if any(

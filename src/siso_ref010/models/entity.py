@@ -11,7 +11,7 @@ import struct
 from collections.abc import Mapping
 from enum import IntEnum
 from types import MappingProxyType
-from typing import Annotated, Final, NoReturn, Self
+from typing import TYPE_CHECKING, Annotated, Final, NoReturn, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -201,19 +201,35 @@ class EntityType(BaseModel):
     specific: Annotated[SpecificCode, Field(ge=0, le=255)]
     extra: Annotated[ExtraCode, Field(ge=0, le=255)]
 
-    def __init__(self, *args: object, **data: object) -> None:
-        """Keep the established positional constructor and validate fields with Pydantic."""
-        if len(args) > len(_NAMES):
-            raise TypeError(f"EntityType takes at most {len(_NAMES)} positional arguments")
-        values = dict(data)
-        for name, value in zip(_NAMES, args, strict=False):
-            if name in values:
-                raise TypeError(f"EntityType got multiple values for field {name!r}")
-            values[name] = value
-        try:
-            super().__init__(**values)
-        except ValidationError as exc:
-            _raise_entity_validation_error(exc)
+    # Expose the seven positional-or-keyword fields to IDEs. At runtime keep
+    # Pydantic's validation errors for omitted, extra and duplicate arguments.
+    if TYPE_CHECKING:
+
+        def __init__(
+            self,
+            kind: int,
+            domain: int,
+            country: int,
+            category: int,
+            subcategory: int,
+            specific: int,
+            extra: int,
+        ) -> None: ...
+    else:
+
+        def __init__(self, *args: object, **data: object) -> None:
+            """Keep the established positional constructor and validate fields with Pydantic."""
+            if len(args) > len(_NAMES):
+                raise TypeError(f"EntityType takes at most {len(_NAMES)} positional arguments")
+            values = dict(data)
+            for name, value in zip(_NAMES, args, strict=False):
+                if name in values:
+                    raise TypeError(f"EntityType got multiple values for field {name!r}")
+                values[name] = value
+            try:
+                super().__init__(**values)
+            except ValidationError as exc:
+                _raise_entity_validation_error(exc)
 
     def as_tuple(self) -> tuple[EntityFieldCode, ...]:
         return (
@@ -257,11 +273,20 @@ class EntityType(BaseModel):
         parts = enum_string.split(separator)
         if len(parts) != 7 or any(re.fullmatch(r"[0-9]+", part.strip()) is None for part in parts):
             raise SisoRef010ValueError(
-                f"Expected seven unsigned decimal fields: {enum_string!r}",
+                f"Expected seven unsigned decimal fields: {enum_string!r}. "
+                "For a shorter prefix use resolve_entity(), for example resolve_entity((1, 3, 153)).",
                 code="invalid_entity_string",
                 context={"value": enum_string, "separator": separator, "expected_fields": 7},
             )
-        return cls(*(int(part) for part in parts))
+        try:
+            values = tuple(int(part) for part in parts)
+        except ValueError as exc:
+            raise SisoRef010ValueError(
+                "An entity field exceeds the decimal conversion limit. Use bounded DIS fields.",
+                code="invalid_entity_string",
+                context={"expected_fields": 7},
+            ) from exc
+        return cls(*values)
 
     @classmethod
     def from_key(cls, key: int) -> EntityType:
@@ -303,8 +328,19 @@ class EntityTypePrefix(BaseModel):
     specific: Annotated[SpecificCode | None, Field(ge=0, le=255)] = None
     extra: Annotated[ExtraCode | None, Field(ge=0, le=255)] = None
 
-    def __init__(self, **data: object) -> None:
-        super().__init__(**data)
+    if TYPE_CHECKING:
+
+        def __init__(
+            self,
+            *,
+            kind: int | None = None,
+            domain: int | None = None,
+            country: int | None = None,
+            category: int | None = None,
+            subcategory: int | None = None,
+            specific: int | None = None,
+            extra: int | None = None,
+        ) -> None: ...
 
     @model_validator(mode="after")
     def validate_contiguous_fields(self) -> Self:
@@ -313,7 +349,7 @@ class EntityTypePrefix(BaseModel):
             if value is None:
                 gap = True
             elif gap:
-                raise ValueError("entity prefix fields must be contiguous from kind")
+                raise ValueError("Use contiguous fields starting with kind. For gaps use query_entities().")
         return self
 
     def as_tuple(self) -> tuple[EntityFieldCode | None, ...]:

@@ -38,9 +38,9 @@ def test_pydantic_and_integer_boundary_edges() -> None:
     with pytest.raises(TypeError, match="at most 7"):
         EntityType(*range(8))
     with pytest.raises(TypeError, match="multiple values"):
-        EntityType(1, kind=1)
+        EntityType(1, kind=1)  # pyright: ignore[reportCallIssue] -- deliberate duplicate
     with pytest.raises(ValidationError):
-        EntityType(kind=1)
+        EntityType(kind=1)  # pyright: ignore[reportCallIssue] -- deliberate missing fields
     with pytest.raises(ValueError, match="contiguous"):
         EntityTypePrefix(kind=1, country=1)
     with pytest.raises(SisoRef010ValueError) as error:

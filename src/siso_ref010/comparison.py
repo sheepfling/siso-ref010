@@ -8,7 +8,6 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from ._entity_inputs import complete_entity
 from ._version import __version__
 from .catalog import ReferenceCatalog
 from .inspection import (
@@ -19,6 +18,7 @@ from .inspection import (
     EnumerationValueStatus,
     ResolutionStatus,
 )
+from .models._inputs import EntityInput, complete_entity, entity_fields
 from .models.entity import EntityType
 from .models.standard import EntityTypeStandard, TableAnnotation
 from .parsing.xml import EntityTypeXmlParser
@@ -767,6 +767,11 @@ class ValueHistory(ComparisonModel):
     target: str
     points: tuple[HistoryPoint, ...]
 
+    @property
+    def entity(self) -> EntityType | None:
+        """The complete requested entity for entity histories."""
+        return EntityType.from_string(self.target.removeprefix("entity:")) if self.kind == "entity" else None
+
 
 def _as_value_record(value: EditionValue) -> ValueRecord:
     is_entity = value.kind is EditionValueKind.ENTITY_TYPE
@@ -1355,18 +1360,17 @@ def compare_editions(
     *,
     source: StandardSource = BUNDLED_STANDARD_SOURCE,
     scope: ComparisonScope = "all",
-    entity_prefix: tuple[int, ...] | None = None,
+    entity_prefix: EntityInput | None = None,
     enumeration_uid: int | None = None,
     limit: int | None = 500,
 ) -> EditionDiff:
     """Compare effective entity values and enumeration values between two editions."""
     if scope not in {"all", "entities", "enumerations"}:
         raise ValueError(f"Unsupported comparison scope: {scope!r}")
-    if entity_prefix is not None and (
-        not 3 <= len(entity_prefix) <= 7
-        or any(type(value) is not int or value < 0 for value in entity_prefix)
-    ):
-        raise ValueError("entity_prefix must contain 3 through 7 nonnegative entity fields")
+    if entity_prefix is not None:
+        entity_prefix = entity_fields(entity_prefix)
+        if len(entity_prefix) < 3:
+            raise ValueError("entity_prefix needs at least kind, domain and country")
     if enumeration_uid is not None and (type(enumeration_uid) is not int or enumeration_uid < 0):
         raise ValueError("enumeration_uid must be a nonnegative integer")
     if entity_prefix is not None and enumeration_uid is not None:
@@ -1436,7 +1440,7 @@ def compare_editions(
 
 
 def entity_history(
-    entity: EntityType | tuple[int, ...] | str,
+    entity: EntityInput,
     *,
     source: StandardSource = BUNDLED_STANDARD_SOURCE,
     versions: Iterable[int] | None = None,

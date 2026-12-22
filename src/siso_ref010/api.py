@@ -6,16 +6,15 @@ JSON-safe views. Use `ReferenceCatalog` and `EntityTypeXmlParser` for lower-leve
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Iterator
 from datetime import date as Date
 from enum import StrEnum
+from itertools import islice
 from types import MappingProxyType
-from typing import Final, cast
+from typing import Final, Literal, cast, overload
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
-from ._entity_inputs import complete_entity, numeric_prefix
 from ._paths import PathInput, normalize_path
 from ._version import __version__
 from .catalog import ReferenceCatalog
@@ -33,7 +32,7 @@ from .comparison import (
 from .comparison import (
     enumeration_history as _enumeration_history,
 )
-from .errors import SisoRef010TypeError, SisoRef010ValueError
+from .errors import SisoRef010Error, SisoRef010TypeError, SisoRef010ValueError
 from .inspection import (
     EditionInspector,
     EditionValue,
@@ -43,7 +42,8 @@ from .inspection import (
     EnumerationValueResolution,
     EnumerationValueStatus,
 )
-from .models.codes import EntityFieldCode
+from .models._inputs import EntityInput, complete_entity, entity_fields
+from .models.codes import EntityFieldCode, KindCode
 from .models.entity import EntityType, EntityTypePrefix
 from .query_backend import (
     EntityQueryBackend,
@@ -94,7 +94,7 @@ class EntityEncoding(ResultModel):
         return self.wire_bytes.hex()
 
 
-def encode_entity(entity: EntityType | tuple[int, ...] | str) -> EntityEncoding:
+def encode_entity(entity: EntityInput) -> EntityEncoding:
     """Parse/validate an entity and expose its encoding without loading a catalog."""
     return EntityEncoding(entity=complete_entity(entity))
 
@@ -114,6 +114,15 @@ class EntityDescription(EntityEncoding):
     country_name: str
     kind_name: str
     domain_name: str
+    display_description: str = ""
+
+
+class EntityLookupError(BaseModel, frozen=True, extra="forbid"):
+    """One failed lookup in an ordered batch. Indexes start at zero."""
+
+    index: int
+    code: str
+    message: str
 
 
 class SearchHit(ResultModel):
@@ -161,6 +170,11 @@ class EntityQueryResults(ResultModel):
     values: tuple[EditionValue, ...]
     limit: int | None
     offset: int
+
+    @property
+    def kind(self) -> int | None:
+        """The kind filter, also available under the original entity_kind name."""
+        return self.entity_kind
 
     @computed_field
     @property
@@ -286,18 +300,6 @@ class BundledEdition(ResultModel):
     source_byte_length: int
 
 
-def _validated_prefix(value: EntityTypePrefix | tuple[int, ...] | None) -> EntityTypePrefix | None:
-    if value is None or isinstance(value, EntityTypePrefix):
-        return value
-    if isinstance(cast(object, value), tuple):
-        return numeric_prefix(value)
-    raise SisoRef010TypeError(
-        "prefix must be an EntityTypePrefix, a field tuple, or None",
-        code="invalid_entity_prefix_type",
-        context={"received_type": type(value).__name__, "expected": "EntityTypePrefix, tuple or None"},
-    )
-
-
 class SisoRef010API:
     """High-level typed API. Construct with no argument for the bundled snapshot.
 
@@ -408,7 +410,7 @@ class SisoRef010API:
     @classmethod
     def entity_history(
         cls,
-        entity: EntityType | tuple[int, ...] | str,
+        entity: EntityInput,
         *,
         source: StandardSource | None = None,
         versions: Iterable[int] | None = None,
@@ -438,7 +440,7 @@ class SisoRef010API:
         *,
         source: StandardSource | None = None,
         scope: ComparisonScope = "all",
-        entity_prefix: tuple[int, ...] | None = None,
+        entity_prefix: EntityInput | None = None,
         enumeration_uid: int | None = None,
         limit: int | None = 500,
     ) -> EditionDiff:
@@ -474,17 +476,94 @@ class SisoRef010API:
             )
         return self._inspector
 
-    def describe(self, entity: EntityType | tuple[int, ...] | str) -> EntityDescription:
+    def describe(self, entity: EntityInput) -> EntityDescription:
         """Describe a complete entity supplied as a model, seven integers in a tuple, or dotted text."""
         item = complete_entity(entity)
+        description = self._catalog.get_description_of(item)
+        qualified, display = self._catalog.qualified_labels(item)
         return EntityDescription(
             entity=item,
-            description=self._catalog.get_description_of(item),
-            qualified_description=self._catalog.get_description_of(item, True),
+            description=description,
+            qualified_description=qualified,
+            display_description=display,
             country_name=self._catalog.get_country_name(item.country),
             kind_name=self._catalog.get_kind_name(item.kind),
             domain_name=self._catalog.get_domain_name(item),
         )
+
+    def describe_fields(
+        self,
+        *,
+        kind: int,
+        domain: int,
+        country: int,
+        category: int,
+        subcategory: int,
+        specific: int,
+        extra: int,
+    ) -> EntityDescription:
+        """Describe all seven named DIS fields. For a partial code use resolve_fields()."""
+        return self.describe((kind, domain, country, category, subcategory, specific, extra))
+
+    def resolve_fields(
+        self,
+        *,
+        kind: int,
+        domain: int | None = None,
+        country: int | None = None,
+        category: int | None = None,
+        subcategory: int | None = None,
+        specific: int | None = None,
+        extra: int | None = None,
+    ) -> EntityResolution:
+        """Resolve contiguous fields, leaving omitted trailing fields unspecified by the caller."""
+        return self.resolve_entity(
+            EntityTypePrefix(
+                kind=kind,
+                domain=domain,
+                country=country,
+                category=category,
+                subcategory=subcategory,
+                specific=specific,
+                extra=extra,
+            )
+        )
+
+    @overload
+    def describe_many(
+        self, entities: Iterable[EntityInput], *, errors: Literal["raise"] = "raise"
+    ) -> tuple[EntityDescription, ...]: ...
+
+    @overload
+    def describe_many(
+        self, entities: Iterable[EntityInput], *, errors: Literal["collect"]
+    ) -> tuple[EntityDescription | EntityLookupError, ...]: ...
+
+    def describe_many(
+        self, entities: Iterable[EntityInput], *, errors: Literal["raise", "collect"] = "raise"
+    ) -> tuple[EntityDescription | EntityLookupError, ...]:
+        """Describe a single pass over an iterable. Preserve input order and duplicate codes.
+
+        By default the first lookup error propagates with its index in context.
+        With errors="collect", failed positions contain EntityLookupError instead.
+        """
+        if errors not in ("raise", "collect"):
+            raise SisoRef010ValueError('errors must be "raise" or "collect"', code="invalid_batch_errors")
+        if isinstance(entities, (str, bytes, EntityType, EntityTypePrefix)):
+            raise SisoRef010TypeError(
+                "Pass an iterable of entity codes, or use describe() for one entity.",
+                code="invalid_batch_input",
+            )
+        results: list[EntityDescription | EntityLookupError] = []
+        for index, entity in enumerate(entities):
+            try:
+                results.append(self.describe(entity))
+            except SisoRef010Error as exc:
+                if errors == "raise":
+                    exc.context["index"] = index
+                    raise
+                results.append(EntityLookupError(index=index, code=exc.code, message=str(exc)))
+        return tuple(results)
 
     def describe_key(self, key: int) -> EntityDescription:
         """Describe a signed or unsigned packed 64-bit Entity Type key."""
@@ -494,9 +573,7 @@ class SisoRef010API:
         """Describe the eight bytes of a DIS Entity Type field in network order."""
         return self.describe(EntityType.from_bytes(value))
 
-    def explain_entity(
-        self, entity: EntityType | EntityTypePrefix | tuple[int, ...] | str
-    ) -> EntityExplanation:
+    def explain_entity(self, entity: EntityInput) -> EntityExplanation:
         """Explain a full code or prefix and explicitly report unresolved components."""
         resolution = self.resolve_entity(entity)
         labels = tuple(row.description for row in resolution.matched_path if row.description)
@@ -509,35 +586,27 @@ class SisoRef010API:
             resolution=resolution,
         )
 
-    def resolve_entity(
-        self, entity: EntityType | EntityTypePrefix | tuple[int, ...] | str
-    ) -> EntityResolution:
+    def resolve_entity(self, entity: EntityInput) -> EntityResolution:
         """Resolve a code or contiguous prefix with explicit match semantics.
 
         Tuples and dotted strings accept one through seven fields. Shorter
         inputs are prefixes. An explicit zero counts as a supplied field.
         """
-        if isinstance(entity, str):
-            parts = entity.split(".")
-            if len(parts) < 7 and all(re.fullmatch(r"[0-9]+", part.strip()) for part in parts):
-                fields = tuple(
-                    EntityTypePrefix.from_values(tuple(int(part.strip()) for part in parts)).values
-                )
-            else:
-                fields = EntityType.from_string(entity).as_tuple()
-        elif isinstance(entity, EntityType):
-            fields = entity.as_tuple()
-        elif isinstance(entity, tuple):
-            fields = numeric_prefix(entity).values
-        elif isinstance(cast(object, entity), EntityTypePrefix):
-            fields = tuple(entity.values)
-        else:
-            raise SisoRef010TypeError(
-                "entity must be an EntityType, EntityTypePrefix, field tuple, or dotted code/prefix string",
-                code="invalid_entity_resolution_input",
-                context={"received_type": type(entity).__name__},
+        fields = entity_fields(entity)
+        if not fields:
+            raise SisoRef010ValueError(
+                "Supply at least kind to resolve a prefix. Use kinds() to browse available codes.",
+                code="empty_entity_prefix",
             )
         return self.inspector.resolve_entity(fields)
+
+    def enumeration_tables(self, query: str | None = None) -> tuple[EnumerationTableInfo, ...]:
+        """Browse table names and applicability by case-insensitive substring, or list all."""
+        return self.inspector.enumeration_tables(query)
+
+    def enumeration_rows(self, uid: int, *, value: int | None = None) -> tuple[EditionValue, ...]:
+        """Browse source rows for a UID, including ranges and duplicate definitions."""
+        return self.inspector.enumeration_rows(uid, value=value)
 
     def resolve_enumeration_value(self, uid: int, value: int) -> EnumerationValueResolution:
         """Resolve a table value to its exact source row or covering range."""
@@ -628,21 +697,22 @@ class SisoRef010API:
                 code="invalid_query_type",
                 context={"received_type": type(query).__name__, "expected": "str"},
             )
-        matches = self._catalog.search_descriptions(query)
-        selected = list(matches.items())[:limit] if limit is not None else list(matches.items())
+        matches = self._catalog.search_keys(query)
+        selected = islice(matches.items(), min(limit, len(matches)) if limit is not None else None)
         hits = tuple(
             SearchHit(
-                entity=EntityType.from_string(entity),
+                entity=EntityType.from_key(key),
                 description=descriptions[0] if len(descriptions) == 1 else None,
                 candidate_descriptions=descriptions if len(descriptions) > 1 else (),
             )
-            for entity, descriptions in selected
+            for key, descriptions in selected
         )
         return SearchResults(query=query, total=len(matches), hits=hits, limit=limit)
 
     def query_entities(
         self,
         *,
+        kind: int | None = None,
         entity_kind: int | None = None,
         domain: int | None = None,
         country: int | None = None,
@@ -662,9 +732,23 @@ class SisoRef010API:
         match a nonzero country filter because the standard uses them as generic
         country entries.
         """
+        if kind is not None:
+            if entity_kind is not None:
+                raise SisoRef010ValueError(
+                    "Use either kind or entity_kind, not both.", code="duplicate_kind_filter"
+                )
+            entity_kind = kind
         filters = (entity_kind, domain, country, category, subcategory, specific, extra)
         maxima = (255, 255, 65535, 255, 255, 255, 255)
-        names = ("entity_kind", "domain", "country", "category", "subcategory", "specific", "extra")
+        names = (
+            "kind" if kind is not None else "entity_kind",
+            "domain",
+            "country",
+            "category",
+            "subcategory",
+            "specific",
+            "extra",
+        )
         for name, value, maximum in zip(names, filters, maxima, strict=True):
             if value is not None and (
                 isinstance(value, bool)
@@ -732,16 +816,60 @@ class SisoRef010API:
             offset=offset,
         )
 
-    def choices(
-        self, collection: Collection | str, prefix: EntityTypePrefix | tuple[int, ...] | None = None
+    def countries(self) -> Choices:
+        """List country codes, retaining duplicate source rows."""
+        return self.choices(Collection.COUNTRIES)
+
+    def kinds(self) -> Choices:
+        """List entity kinds."""
+        return self.choices(Collection.KINDS)
+
+    def domains(self, kind: int) -> Choices:
+        """List domains for one kind."""
+        return self.choices(Collection.DOMAINS, (kind,))
+
+    def categories(self, kind: int, domain: int, country: int) -> Choices:
+        """List categories for the selected kind, domain and country."""
+        return self.choices(Collection.CATEGORIES, (kind, domain, country))
+
+    def subcategories(self, kind: int, domain: int, country: int, category: int) -> Choices:
+        """List children of a category."""
+        return self.choices(Collection.SUBCATEGORIES, (kind, domain, country, category))
+
+    def specifics(self, kind: int, domain: int, country: int, category: int, subcategory: int) -> Choices:
+        """List children of a subcategory."""
+        return self.choices(Collection.SPECIFICS, (kind, domain, country, category, subcategory))
+
+    def extras(
+        self, kind: int, domain: int, country: int, category: int, subcategory: int, specific: int
     ) -> Choices:
+        """List children of a specific."""
+        return self.choices(Collection.EXTRAS, (kind, domain, country, category, subcategory, specific))
+
+    def choices(self, collection: Collection | str, prefix: EntityInput | None = None) -> Choices:
         """List choices beneath a validated entity-field prefix."""
-        kind = Collection(collection)
-        prefix = _validated_prefix(prefix)
-        parents = prefix.values if prefix is not None else ()
+        try:
+            kind = Collection(collection)
+        except ValueError as exc:
+            options = ", ".join(item.value for item in Collection)
+            raise SisoRef010ValueError(
+                f"Unknown collection {collection!r}. Choose from {options}.",
+                code="invalid_collection",
+            ) from exc
+        if prefix is not None and not isinstance(
+            cast(object, prefix), (str, tuple, EntityType, EntityTypePrefix)
+        ):
+            raise SisoRef010TypeError(
+                "Use an EntityTypePrefix, tuple or dotted prefix for hierarchy choices.",
+                code="invalid_entity_prefix_type",
+                context={"received_type": type(prefix).__name__},
+            )
+        fields = entity_fields(prefix) if prefix is not None else ()
+        parents = cast(tuple[EntityFieldCode, ...], fields)
         if len(parents) != kind.parent_count:
             raise SisoRef010ValueError(
-                f"{kind.value} requires {kind.parent_count} parent numbers",
+                f"{kind.value} requires {kind.parent_count} parent numbers. "
+                f"See {kind.value}() for named fields.",
                 code="invalid_parent_count",
                 context={
                     "collection": kind.value,
@@ -749,14 +877,13 @@ class SisoRef010API:
                     "expected": kind.parent_count,
                 },
             )
-        entity = prefix.to_entity() if prefix is not None else EntityType(0, 0, 0, 0, 0, 0, 0)
         match kind:
             case Collection.COUNTRIES:
                 rows = self._catalog.get_country_choices()
             case Collection.KINDS:
                 rows = self._catalog.get_kind_choices()
             case Collection.DOMAINS:
-                rows = self._catalog.get_domain_choices(entity.kind)
+                rows = self._catalog.get_domain_choices(KindCode(parents[0]))
             case Collection.CATEGORIES | Collection.SUBCATEGORIES | Collection.SPECIFICS | Collection.EXTRAS:
                 rows = self._catalog.get_choice_rows(parents)
         counts: dict[EntityFieldCode, int] = {}
@@ -798,6 +925,8 @@ __all__ = [
     "SisoRef010API",
     "EntityEncoding",
     "EntityDescription",
+    "EntityInput",
+    "EntityLookupError",
     "SearchHit",
     "SearchResults",
     "EntityQueryResults",

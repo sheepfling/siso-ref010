@@ -28,14 +28,21 @@ from siso_ref010 import SisoRef010API
 
 api = SisoRef010API()
 fields = (1, 3, 153, 6, 4, 2, 0)
-entity = api.describe(fields)
-print(entity.description)
+result = api.describe(fields)
+print(result.description)          # F803 Tromp
+print(result.display_description)  # Includes the hierarchy and unspecified extra
 ```
 
 Pass the seven DIS fields in order (kind, domain, country, category, subcategory,
 specific, extra). You can also pass an `EntityType` or dotted string. For a packed
 integer or the eight bytes of an Entity Type field, use `api.describe_key(key)`
 or `api.describe_bytes(data)`. For a shorter prefix, use `api.resolve_entity((1, 3, 153))`.
+
+Prefer named arguments? Use `api.describe_fields(kind=1, domain=3, country=153,
+category=6, subcategory=4, specific=2, extra=0)`. To discover valid codes, start
+with `api.kinds()`, `api.domains(kind=1)` and `api.countries()`. The
+[lookup examples](docs/api.md#start-with-the-data-you-have) also cover
+[batch processing](docs/api.md#describe-a-batch) and enumeration discovery.
 
 To discover editions without loading their XML, run
 `python -m siso_ref010 versions` or use `SisoRef010API.bundled_editions()` for
@@ -48,6 +55,7 @@ reproducible source snapshot or has agreed on a specific standard edition.
 | Question | Python | CLI |
 | --- | --- | --- |
 | What does this complete entity code mean? | `api.describe(code)` | `describe CODE` |
+| Which categories are available? | `api.categories(1, 3, 153)` | `list categories 1 3 153` |
 | How does a shorter prefix resolve? | `api.resolve_entity(prefix)` | `inspect entity PREFIX` |
 | Which records match these fields? | `api.query_entities(country=153, text="Tromp")` | `query --country 153 --text Tromp` |
 | What changed between editions? | `api.compare_editions(35, 37)` | `compare 35 37` |

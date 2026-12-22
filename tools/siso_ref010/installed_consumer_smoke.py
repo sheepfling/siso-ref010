@@ -89,9 +89,14 @@ def main() -> None:
     entity = EntityType(*fields)
     description = api.describe(entity)
     assert decode_key(encode_entity(entity).key).entity == entity
-    assert api.resolve_entity(str(entity)).matched_depth > 0
+    resolution = api.resolve_entity(entity)
+    assert resolution.matched_depth > 0
+    assert api.describe(resolution.entity) == description
+    assert api.describe_many([fields, entity]) == (description, description)
+    assert api.describe_key(entity.to_key()) == api.describe_bytes(entity.to_bytes()) == description
+    assert api.domains(kind=entity.kind) == api.choices("domains", (entity.kind,))
 
-    tables = api.inspector.enumeration_tables()
+    tables = api.enumeration_tables()
     assert tables
     assert any(table.entry_count > 0 for table in tables)
     value_results = api.inspector.value_results(limit=1)

@@ -151,7 +151,7 @@ def _description_for(data: CatalogData, entity: EntityType) -> str:
             if error.code != "ambiguous_entity_choice":
                 raise
             raise SisoRef010ValueError(
-                "Entity code matches multiple source descriptions",
+                "Entity code matches multiple source descriptions. Inspect with resolve_entity().",
                 code="ambiguous_entity_description",
                 context={
                     "entity_key": int(entity.to_key(signed=False)),
@@ -163,7 +163,7 @@ def _description_for(data: CatalogData, entity: EntityType) -> str:
     return "-"
 
 
-def _search_descriptions(data: CatalogData, query: str) -> dict[str, tuple[str, ...]]:
+def _search_descriptions(data: CatalogData, query: str) -> dict[EntityKey, tuple[str, ...]]:
     normalized = query.casefold()
     source_rows_by_key: dict[EntityKey, list[tuple[int, str]]] = {}
     for parents, rows in data.children_by_prefix.items():
@@ -189,7 +189,7 @@ def _search_descriptions(data: CatalogData, query: str) -> dict[str, tuple[str, 
             description for depth, description in source_rows if depth == deepest
         )
     return {
-        str(EntityType.from_key(key)): descriptions
+        key: descriptions
         for key, descriptions in effective_descriptions.items()
         if any(normalized in description.casefold() for _, description in source_rows_by_key[key])
     }
@@ -201,7 +201,7 @@ class ReferenceCatalog:
     def __init__(self, standard: EntityTypeStandard | None = None) -> None:
         self._data = build_catalog_data(standard)
         self._children_cache: dict[tuple[EntityFieldCode, ...], dict[EntityFieldCode, str]] = {}
-        self._qualified_cache: dict[EntityKey, str] = {}
+        self._qualified_cache: dict[EntityKey, tuple[str, str]] = {}
 
     @classmethod
     def bundled(cls, version: int | None = None) -> ReferenceCatalog:
@@ -406,25 +406,38 @@ class ReferenceCatalog:
             or f"Unknown extra {entity.extra}"
         )
 
+    def qualified_labels(self, entity: EntityType) -> tuple[str, str]:
+        """Return the historical qualified label and a zero-aware display label."""
+        key = entity.to_key(signed=False)
+        if key not in self._qualified_cache:
+            fields = entity.as_tuple()
+            legacy: list[str] = []
+            display: list[str] = []
+            for index, name in enumerate(("category", "subcategory", "specific", "extra"), start=3):
+                value = fields[index]
+                label = _child_description_for(self._data.children_by_prefix, fields[:index], value)
+                original = label or f"Unknown {name} {value}"
+                # A source-defined zero has its own meaning. Only a missing zero is unspecified.
+                shown = f"Unspecified {name}" if label is None and value == 0 else original
+                if not legacy or original != legacy[-1]:
+                    legacy.append(original)
+                if not display or shown != display[-1]:
+                    display.append(shown)
+            self._qualified_cache[key] = (" / ".join(legacy), " / ".join(display))
+        return self._qualified_cache[key]
+
     def get_description_of(self, entity: EntityType, fully_qualified: bool = False) -> str:
         if not fully_qualified:
             return _description_for(self._data, entity)
-        key = entity.to_key(signed=False)
-        if key not in self._qualified_cache:
-            parts = (
-                self.get_category_name(entity),
-                self.get_subcategory_name(entity),
-                self.get_specific_name(entity),
-                self.get_extra_name(entity),
-            )
-            self._qualified_cache[key] = " / ".join(
-                part for index, part in enumerate(parts) if index == 0 or part != parts[index - 1]
-            )
-        return self._qualified_cache[key]
+        return self.qualified_labels(entity)[0]
+
+    def search_keys(self, query: str) -> dict[EntityKey, tuple[str, ...]]:
+        """Return effective labels by unsigned packed key, preserving source order and duplicates."""
+        return _search_descriptions(self._data, query)
 
     def search_descriptions(self, query: str) -> dict[str, tuple[str, ...]]:
         """Search all hierarchy levels, returning deepest labels and their duplicate candidates."""
-        return _search_descriptions(self._data, query)
+        return {str(EntityType.from_key(key)): labels for key, labels in self.search_keys(query).items()}
 
     def search_description(self, query: str) -> dict[str, str]:
         """Search descriptions, raising rather than selecting an ambiguous label."""
