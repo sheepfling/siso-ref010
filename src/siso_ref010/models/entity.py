@@ -297,6 +297,9 @@ class EntityType(BaseModel):
                 code="invalid_wire_length",
                 context={"length": length, "expected_length": 8},
             )
+        # Python 3.15 requires a contiguous buffer for int.from_bytes().
+        if isinstance(value, memoryview) and not value.c_contiguous:
+            value = value.tobytes()
         return cls.from_key(int.from_bytes(value, "big"))
 
 
