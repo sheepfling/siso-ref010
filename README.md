@@ -18,7 +18,7 @@ specific source snapshot:
 ```sh
 python -m pip install .
 python -m siso_ref010 versions
-python -m siso_ref010 describe 1.3.153.6.4.2.0
+python -m siso_ref010 describe 1 3 153 6 4 2 0 --qualified
 ```
 
 The same lookup through the supported Python API:
@@ -31,12 +31,18 @@ fields = (1, 3, 153, 6, 4, 2, 0)
 result = api.describe(fields)
 print(result.description)  # F803 Tromp
 print(result.display_description)  # Includes the hierarchy and unspecified extra
+print(result.status, result.matched_depth)  # unspecified 6
 ```
 
 Pass the seven DIS fields in order (kind, domain, country, category, subcategory,
 specific, extra). You can also pass an `EntityType` or dotted string. For a packed
 integer or the eight bytes of an Entity Type field, use `api.describe_key(key)`
 or `api.describe_bytes(data)`. For a shorter prefix, use `api.resolve_entity((1, 3, 153))`.
+
+A short label can describe an ancestor. Check `result.is_exact` or use
+`api.describe_exact(fields)` when all seven fields must resolve. The
+[simulation cookbook](docs/consumer-integration.md) shows how to read wire
+bytes, check a match and process a feed one record at a time.
 
 Prefer named arguments? Use `api.describe_fields(kind=1, domain=3, country=153,
 category=6, subcategory=4, specific=2, extra=0)`. To discover valid codes, start
@@ -55,6 +61,8 @@ reproducible source snapshot or has agreed on a specific standard edition.
 | Question | Python | CLI |
 | --- | --- | --- |
 | What does this complete entity code mean? | `api.describe(code)` | `describe CODE` |
+| Did every field resolve? | `api.describe_exact(code)` | `describe CODE --exact` |
+| How do I read a feed? | `api.iter_descriptions(codes)` | `describe --jsonl` |
 | Which categories are available? | `api.categories(1, 3, 153)` | `list categories 1 3 153` |
 | How does a shorter prefix resolve? | `api.resolve_entity(prefix)` | `inspect entity PREFIX` |
 | Which records match these fields? | `api.query_entities(country=153, text="Tromp")` | `query --country 153 --text Tromp` |

@@ -12,8 +12,8 @@ from pydantic import BaseModel
 from ..errors import SisoRef010Error
 from ..inspection import EditionReport
 from ..reporting import render_json_envelope
-
-JSON_SCHEMA_VERSION = 1
+from ._schema import JSON_SCHEMA_VERSION
+from ._schema import error_type as error_type
 
 
 class CliErrorPayload(TypedDict):
@@ -63,14 +63,3 @@ def write_json_error(
         ),
         file=sys.stderr,
     )
-
-
-def error_type(error: Exception) -> str:
-    """Return a stable exception class name for the JSON error envelope."""
-    if isinstance(error, TypeError):
-        return "TypeError"
-    if isinstance(error, ValueError):
-        return "ValueError"
-    if isinstance(error, IndexError):
-        return "IndexError"
-    return type(error).__name__

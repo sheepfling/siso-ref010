@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Iterable
+from functools import cached_property
 from threading import RLock
-from typing import cast
+from typing import TypeVar, cast
 from weakref import WeakValueDictionary
 
 from ._paths import PathInput, normalize_path
 from .errors import SisoRef010ValueError
+from .models._fields import NAMES
 from .models.codes import (
     CategoryCode,
     CountryCode,
@@ -106,16 +108,14 @@ def _ambiguous_choice_error(
     )
 
 
-def _duplicate_descriptions(
-    rows: tuple[CatalogChild, ...], key_for: Callable[[CatalogChild], object]
-) -> tuple[object, tuple[str, ...]] | None:
-    grouped: dict[object, list[str]] = {}
-    for row in rows:
-        grouped.setdefault(key_for(row), []).append(row.description)
-    return next(
-        ((key, tuple(descriptions)) for key, descriptions in grouped.items() if len(descriptions) > 1),
-        None,
-    )
+_Code = TypeVar("_Code")
+
+
+def _duplicate_descriptions(rows: Iterable[tuple[_Code, str]]) -> dict[_Code, tuple[str, ...]]:
+    grouped: dict[_Code, list[str]] = {}
+    for code, description in rows:
+        grouped.setdefault(code, []).append(description)
+    return {code: tuple(labels) for code, labels in grouped.items() if len(labels) > 1}
 
 
 def _raise_ambiguous_enumeration_name(label: str, key: object, descriptions: tuple[str, ...]) -> None:
@@ -132,9 +132,15 @@ def _child_description_for(
     value: EntityFieldCode,
 ) -> str | None:
     """Look up one child without failing on ambiguity in a different code."""
-    matches = tuple(
-        row.description for row in _choice_rows_for(children_by_prefix, parents) if row.value == value
-    )
+    # Compare the last source positions only for this code, just as the full
+    # choices overlay does. A duplicate in a different code has no bearing here.
+    selected = [row for row in children_by_prefix.get(parents, ()) if row.value == value]
+    if parents[2]:
+        generic = (*parents[:2], CountryCode(0), *parents[3:])
+        fallback = [row for row in children_by_prefix.get(generic, ()) if row.value == value]
+        if fallback and (not selected or fallback[-1].source_order > selected[-1].source_order):
+            selected = fallback
+    matches = tuple(row.description for row in selected)
     if len(matches) > 1:
         raise _ambiguous_choice_error(parents, value, matches)
     return matches[0] if matches else None
@@ -163,7 +169,10 @@ def _description_for(data: CatalogData, entity: EntityType) -> str:
     return "-"
 
 
-def _search_descriptions(data: CatalogData, query: str) -> dict[EntityKey, tuple[str, ...]]:
+def _search_descriptions(
+    data: CatalogData,
+    query: str,
+) -> dict[EntityKey, tuple[int, tuple[str, ...]]]:
     normalized = query.casefold()
     source_rows_by_key: dict[EntityKey, list[tuple[int, str]]] = {}
     for parents, rows in data.children_by_prefix.items():
@@ -182,17 +191,13 @@ def _search_descriptions(data: CatalogData, query: str) -> dict[EntityKey, tuple
             )
             source_rows_by_key.setdefault(key, []).append((len(fields), row.description))
 
-    effective_descriptions: dict[EntityKey, tuple[str, ...]] = {}
+    results: dict[EntityKey, tuple[int, tuple[str, ...]]] = {}
     for key, source_rows in source_rows_by_key.items():
-        deepest = max(depth for depth, _ in source_rows)
-        effective_descriptions[key] = tuple(
-            description for depth, description in source_rows if depth == deepest
-        )
-    return {
-        key: descriptions
-        for key, descriptions in effective_descriptions.items()
-        if any(normalized in description.casefold() for _, description in source_rows_by_key[key])
-    }
+        if any(normalized in description.casefold() for _, description in source_rows):
+            deepest = max(depth for depth, _ in source_rows)
+            labels = tuple(description for depth, description in source_rows if depth == deepest)
+            results[key] = deepest, labels
+    return results
 
 
 class ReferenceCatalog:
@@ -201,7 +206,6 @@ class ReferenceCatalog:
     def __init__(self, standard: EntityTypeStandard | None = None) -> None:
         self._data = build_catalog_data(standard)
         self._children_cache: dict[tuple[EntityFieldCode, ...], dict[EntityFieldCode, str]] = {}
-        self._qualified_cache: dict[EntityKey, tuple[str, str]] = {}
 
     @classmethod
     def bundled(cls, version: int | None = None) -> ReferenceCatalog:
@@ -239,7 +243,6 @@ class ReferenceCatalog:
         catalog = cls.__new__(cls)
         catalog._data = data
         catalog._children_cache = {}
-        catalog._qualified_cache = {}
         return catalog
 
     @classmethod
@@ -262,7 +265,8 @@ class ReferenceCatalog:
         updated = build_catalog_data(standard)
         self._data = updated
         self._children_cache.clear()
-        self._qualified_cache.clear()
+        for name in ("_ambiguous_country_names", "_ambiguous_kind_names", "_ambiguous_domain_names"):
+            self.__dict__.pop(name, None)
 
     @property
     def country_count(self) -> int:
@@ -286,7 +290,7 @@ class ReferenceCatalog:
 
     def get_all_countries(self) -> dict[CountryCode, str]:
         """Return country names when every numeric code has one source description."""
-        duplicates = self._ambiguous_country_names()
+        duplicates = self._ambiguous_country_names
         if duplicates:
             code, descriptions = next(iter(duplicates.items()))
             raise SisoRef010ValueError(
@@ -308,40 +312,52 @@ class ReferenceCatalog:
         """Return domain source rows applicable to one kind, preserving duplicates."""
         return tuple(row for parent, row in self._data.domain_rows if parent == kind)
 
+    @cached_property
     def _ambiguous_country_names(self) -> dict[CountryCode, tuple[str, ...]]:
-        descriptions: dict[CountryCode, list[str]] = {}
-        for row in self._data.country_rows:
-            code = cast(CountryCode, row.value)
-            descriptions.setdefault(code, []).append(row.description)
-        return {code: tuple(values) for code, values in descriptions.items() if len(values) > 1}
+        return _duplicate_descriptions(
+            (cast(CountryCode, row.value), row.description) for row in self._data.country_rows
+        )
+
+    @cached_property
+    def _ambiguous_kind_names(self) -> dict[KindCode, tuple[str, ...]]:
+        return _duplicate_descriptions(
+            (cast(KindCode, row.value), row.description) for row in self._data.kind_rows
+        )
+
+    @cached_property
+    def _ambiguous_domain_names(self) -> dict[tuple[KindCode, DomainCode], tuple[str, ...]]:
+        return _duplicate_descriptions(
+            ((kind, cast(DomainCode, row.value)), row.description) for kind, row in self._data.domain_rows
+        )
 
     def get_all_domains(self) -> dict[tuple[KindCode, DomainCode], str]:
         """Return each domain with its kind, preserving kind-specific code spaces."""
-        grouped: dict[tuple[KindCode, DomainCode], list[str]] = {}
-        for kind, row in self._data.domain_rows:
-            grouped.setdefault((kind, cast(DomainCode, row.value)), []).append(row.description)
-        duplicate = next(((key, tuple(values)) for key, values in grouped.items() if len(values) > 1), None)
-        if duplicate is not None:
-            _raise_ambiguous_enumeration_name("Domain", *duplicate)
+        if self._ambiguous_domain_names:
+            _raise_ambiguous_enumeration_name("Domain", *next(iter(self._ambiguous_domain_names.items())))
         return dict(self._data.domains)
 
     def get_all_kinds(self) -> dict[KindCode, str]:
-        duplicate = _duplicate_descriptions(self._data.kind_rows, lambda row: row.value)
-        if duplicate is not None:
-            _raise_ambiguous_enumeration_name("Entity kind", *duplicate)
+        if self._ambiguous_kind_names:
+            _raise_ambiguous_enumeration_name("Entity kind", *next(iter(self._ambiguous_kind_names.items())))
         return dict(self._data.kinds)
 
+    def _check_domains(self, kind: KindCode) -> None:
+        for (parent, domain), labels in self._ambiguous_domain_names.items():
+            if parent == kind:
+                _raise_ambiguous_enumeration_name("Domain", domain, labels)
+
     def get_all_domains_of(self, kind: KindCode) -> dict[DomainCode, str]:
-        duplicate = _duplicate_descriptions(self.get_domain_choices(kind), lambda row: row.value)
-        if duplicate is not None:
-            _raise_ambiguous_enumeration_name("Domain", *duplicate)
+        self._check_domains(kind)
         return {
             domain: text for (parent_kind, domain), text in self._data.domains.items() if parent_kind == kind
         }
 
     def _children(self, parents: tuple[EntityFieldCode, ...]) -> dict[EntityFieldCode, str]:
         if parents not in self._children_cache:
-            self._children_cache[parents] = _children_for(self._data.children_by_prefix, parents)
+            children = _children_for(self._data.children_by_prefix, parents)
+            if parents not in self._data.children_by_prefix:
+                return children
+            self._children_cache[parents] = children
         return dict(self._children_cache[parents])
 
     def get_choice_rows(self, parents: tuple[EntityFieldCode, ...]) -> tuple[CatalogChild, ...]:
@@ -361,7 +377,7 @@ class ReferenceCatalog:
         return cast(dict[ExtraCode, str], self._children(entity.as_tuple()[:6]))
 
     def get_country_name(self, country: CountryCode) -> str:
-        ambiguous = self._ambiguous_country_names().get(country)
+        ambiguous = self._ambiguous_country_names.get(country)
         if ambiguous is not None:
             raise SisoRef010ValueError(
                 f"Country code {country} has multiple source descriptions",
@@ -371,16 +387,14 @@ class ReferenceCatalog:
         return self._data.countries.get(country) or f"Unknown country {country}"
 
     def get_kind_name(self, kind: KindCode) -> str:
-        duplicate = _duplicate_descriptions(
-            tuple(row for row in self._data.kind_rows if row.value == kind),
-            lambda row: row.value,
-        )
-        if duplicate is not None:
-            _raise_ambiguous_enumeration_name("Entity kind", *duplicate)
+        labels = self._ambiguous_kind_names.get(kind)
+        if labels is not None:
+            _raise_ambiguous_enumeration_name("Entity kind", kind, labels)
         return self._data.kinds.get(kind) or f"Unknown kind {kind}"
 
     def get_domain_name(self, entity: EntityType) -> str:
-        return self.get_all_domains_of(entity.kind).get(entity.domain) or f"Unknown domain {entity.domain}"
+        self._check_domains(entity.kind)
+        return self._data.domains.get((entity.kind, entity.domain)) or f"Unknown domain {entity.domain}"
 
     def get_category_name(self, entity: EntityType) -> str:
         return (
@@ -408,32 +422,33 @@ class ReferenceCatalog:
 
     def qualified_labels(self, entity: EntityType) -> tuple[str, str]:
         """Return the historical qualified label and a zero-aware display label."""
-        key = entity.to_key(signed=False)
-        if key not in self._qualified_cache:
-            fields = entity.as_tuple()
-            legacy: list[str] = []
-            display: list[str] = []
-            for index, name in enumerate(("category", "subcategory", "specific", "extra"), start=3):
-                value = fields[index]
-                label = _child_description_for(self._data.children_by_prefix, fields[:index], value)
-                original = label or f"Unknown {name} {value}"
-                # A source-defined zero has its own meaning. Only a missing zero is unspecified.
-                shown = f"Unspecified {name}" if label is None and value == 0 else original
-                if not legacy or original != legacy[-1]:
-                    legacy.append(original)
-                if not display or shown != display[-1]:
-                    display.append(shown)
-            self._qualified_cache[key] = (" / ".join(legacy), " / ".join(display))
-        return self._qualified_cache[key]
+        fields = entity.as_tuple()
+        legacy: list[str] = []
+        display: list[str] = []
+        for index, name in enumerate(NAMES[3:], start=3):
+            value = fields[index]
+            label = _child_description_for(self._data.children_by_prefix, fields[:index], value)
+            original = label or f"Unknown {name} {value}"
+            # Explicit source labels win, including rows whose code is zero.
+            shown = f"Unspecified {name}" if label is None and value == 0 else original
+            if not legacy or original != legacy[-1]:
+                legacy.append(original)
+            if not display or shown != display[-1]:
+                display.append(shown)
+        return " / ".join(legacy), " / ".join(display)
 
     def get_description_of(self, entity: EntityType, fully_qualified: bool = False) -> str:
         if not fully_qualified:
             return _description_for(self._data, entity)
         return self.qualified_labels(entity)[0]
 
+    def search_paths(self, query: str) -> dict[EntityKey, tuple[int, tuple[str, ...]]]:
+        """Return the source depth and labels for each effective search result."""
+        return _search_descriptions(self._data, query)
+
     def search_keys(self, query: str) -> dict[EntityKey, tuple[str, ...]]:
         """Return effective labels by unsigned packed key, preserving source order and duplicates."""
-        return _search_descriptions(self._data, query)
+        return {key: labels for key, (_, labels) in self.search_paths(query).items()}
 
     def search_descriptions(self, query: str) -> dict[str, tuple[str, ...]]:
         """Search all hierarchy levels, returning deepest labels and their duplicate candidates."""

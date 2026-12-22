@@ -1,0 +1,246 @@
+"""Cross-check typed, textual, streaming and CLI entry points."""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Iterator
+from io import StringIO
+from typing import cast
+
+import pytest
+
+from siso_ref010 import (
+    EntityInput,
+    EntityLookupError,
+    EntityType,
+    EntityTypePrefix,
+    ResolutionStatus,
+    SisoRef010API,
+    SisoRef010Error,
+    SisoRef010TypeError,
+    SisoRef010ValueError,
+)
+from siso_ref010.catalog import ReferenceCatalog
+from siso_ref010.cli import main
+from siso_ref010.parsing import EntityTypeXmlParser
+
+EXACT = (1, 2, 225, 1, 3, 3, 4)
+TROMP = (1, 3, 153, 6, 4, 2, 0)
+UNKNOWN = (*TROMP[:-1], 255)
+
+
+@pytest.fixture(scope="module")
+def api() -> SisoRef010API:
+    return SisoRef010API.bundled(37)
+
+
+@pytest.mark.parametrize(
+    "fields,status,depth",
+    [
+        (EXACT, ResolutionStatus.EXACT, 7),
+        (TROMP, ResolutionStatus.UNSPECIFIED, 6),
+        (UNKNOWN, ResolutionStatus.UNKNOWN, 6),
+    ],
+)
+def test_description_contract(
+    api: SisoRef010API, fields: tuple[int, ...], status: ResolutionStatus, depth: int
+) -> None:
+    entity = EntityType(*fields)
+    resolution = api.resolve_entity(fields)
+    assert resolution.entity == entity
+    for item in (entity, fields, str(entity), EntityTypePrefix.from_values(fields)):
+        details = api.describe(item)
+        assert details.status == resolution.status == status
+        assert details.matched_depth == resolution.matched_depth == depth
+        assert details.unresolved_components == resolution.unresolved_components
+        assert details.unspecified_components == resolution.unspecified_components
+        assert details.is_exact == resolution.is_exact == (status is ResolutionStatus.EXACT)
+        if details.is_exact:
+            assert api.describe_exact(item) == details
+        else:
+            with pytest.raises(SisoRef010ValueError) as error:
+                api.describe_exact(item)
+            assert error.value.code == "entity_not_exact"
+            assert error.value.context["status"] == status.value
+
+
+@pytest.mark.parametrize("bad", [(256,), "256", (1, 2, 65536), "1.2.65536", (1,) * 8, "1.2.x"])
+def test_invalid_input_fails_at_entry(api: SisoRef010API, bad: EntityInput) -> None:
+    for lookup in (
+        api.resolve_entity,
+        api.inspector.resolve_entity,
+        api.inspector.entity_path,
+        api.explain_entity,
+        api.describe,
+    ):
+        with pytest.raises(SisoRef010Error):
+            lookup(bad)
+
+
+def test_named_wire_and_enumeration_errors(api: SisoRef010API) -> None:
+    with pytest.raises(SisoRef010ValueError, match="contiguous"):
+        api.resolve_fields(kind=1, country=153)
+    with pytest.raises(SisoRef010ValueError) as exc:
+        api.resolve_fields(kind=256)
+    assert exc.value.context["field"] == "kind"
+    wire = EntityType(*EXACT).to_bytes()
+    for buffer in (wire, bytearray(wire), memoryview(wire).cast("H"), memoryview(wire * 2)[::2]):
+        assert api.describe_bytes(buffer).entity.to_bytes() == bytes(buffer)
+    with pytest.raises(SisoRef010TypeError):
+        api.describe_bytes(cast(bytes, list(wire)))
+    with pytest.raises(SisoRef010ValueError):
+        api.resolve_enumeration(-1, 1)
+    with pytest.raises(SisoRef010TypeError):
+        api.resolve_enumeration(True, 1)
+    table = api.find_enumeration_tables("DIS-PDU Type")[0]
+    by_name = api.resolve_enumeration(table.name, 1)
+    by_uid = api.resolve_enumeration(table.uid, 1)
+    assert by_name.is_exact and by_uid.is_exact
+    assert by_uid.match == by_name.match
+    assert by_uid == api.resolve_enumeration(table, 1)
+    assert api.resolve_enumeration(4, 100000).match is None
+
+
+def test_stream_is_lazy_and_independent(api: SisoRef010API) -> None:
+    consumed: list[int] = []
+
+    def feed() -> Iterator[EntityInput]:
+        for i, value in enumerate((EXACT, UNKNOWN, (1, 1, 65536, 2, 3, 4, 5), EXACT)):
+            consumed.append(i)
+            yield value
+        raise RuntimeError("reader stopped")
+
+    stream = api.iter_descriptions(feed(), errors="collect", exact=True)
+    assert not consumed
+    assert next(stream) == api.describe_exact(EXACT)
+    assert consumed == [0]
+    mismatch = next(stream)
+    assert isinstance(mismatch, EntityLookupError)
+    assert mismatch.index == 1 and mismatch.context["unresolved_components"] == ("extra",)
+    invalid = next(stream)
+    assert isinstance(invalid, EntityLookupError)
+    assert invalid.index == 2 and invalid.context["field"] == "country"
+    assert next(stream) == api.describe(EXACT)
+    with pytest.raises(RuntimeError, match="reader stopped"):
+        next(stream)
+    with pytest.raises(SisoRef010ValueError) as error:
+        api.describe_many([EXACT, TROMP], exact=True)
+    assert error.value.context["index"] == 1
+    first, second = api.describe_many([EXACT, EXACT])
+    assert first.model_fields_set is not second.model_fields_set
+    assert first.entity.model_fields_set is not second.entity.model_fields_set
+
+
+def test_walk_without_rebuilding_codes(api: SisoRef010API) -> None:
+    kind = next(item for item in api.kinds().items if item.value == 1)
+    domain = next(item for item in api.children(kind).items if item.value == 3)
+    country = next(item for item in api.children(domain).items if item.value == 153)
+    assert api.children(country) == api.categories(1, 3, 153)
+    assert api.children(api.resolve_entity((1, 3, 153))) == api.children(country)
+    hit = api.search("F803 Tromp").hits[0]
+    row = api.query_entities(text="F803 Tromp").values[0]
+    assert hit.source_depth == 6
+    assert hit.source_entity == row.entity
+    assert api.children(row) == api.children(hit) == api.extras(*TROMP[:-1])
+    with pytest.raises(SisoRef010ValueError, match="last entity field"):
+        api.children(EXACT)
+    with pytest.raises(SisoRef010ValueError, match="categories"):
+        api.children(api.countries().items[0])
+
+
+def test_cache_invalidation_and_explicit_zero() -> None:
+    parse = EntityTypeXmlParser.from_string
+    xml = (
+        '<ebv><cet><entity kind="1" domain="1" country="1">'
+        '<category value="2" description="Parent"><subcategory value="0" description="Zero"/>'
+        "</category></entity></cet></ebv>"
+    )
+    catalog = ReferenceCatalog(parse(xml))
+    api = SisoRef010API(catalog)
+    code = (1, 1, 1, 2, 0, 0, 0)
+    assert api.describe(code).matched_depth == 5
+    assert api.search("Parent").hits[0].source_depth == 5
+    assert api.describe(code).description == "Zero"
+    catalog.initialize(parse(xml.replace("Zero", "Replacement")))
+    assert api.describe(code).description == "Replacement"
+    assert SisoRef010API(ReferenceCatalog()).describe(code).status is ResolutionStatus.UNKNOWN
+
+
+def test_cli_numeric_parity(capsys: pytest.CaptureFixture[str]) -> None:
+    entity = EntityType(*EXACT)
+    for args in ([*map(str, EXACT)], ["--key", str(entity.to_key())], ["--wire", entity.to_bytes().hex()]):
+        assert main(["--standard-version", "37", "describe", *args, "--exact", "--json"]) == 0
+        result = json.loads(capsys.readouterr().out)["result"]
+        assert result["is_exact"] and result["matched_depth"] == 7
+    assert main(["query", "--kind", "1", "--limit", "1", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["result"]["entity_kind"] == 1
+    assert main(["describe", *map(str, UNKNOWN)]) == 0
+    assert "Unknown fields: extra" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        [],
+        ["--wire", "zz"],
+        ["1", "2"],
+        ["--key", "bad"],
+        ["--jsonl", "--qualified"],
+        ["--key", "1", "1.2.3.4.5.6.7"],
+        ["1.2.3"],
+        ["--exact", *map(str, TROMP)],
+    ],
+)
+def test_cli_corrections_use_commands(args: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(["describe", "--json", *args])
+    assert exc.value.code == 2
+    message = json.loads(capsys.readouterr().err)["error"]["message"]
+    assert message and "resolve_entity()" not in message
+
+
+def test_json_lines_continue_after_errors(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lines = ['"1.2.225.1.3.3.4"', "bad", "[true]", json.dumps(UNKNOWN), json.dumps(EXACT)]
+    monkeypatch.setattr("sys.stdin", StringIO("\n".join(lines)))
+    assert main(["--standard-version", "37", "describe", "--exact", "--jsonl"]) == 2
+    captured = capsys.readouterr()
+    assert not captured.err
+    records = [json.loads(line) for line in captured.out.splitlines()]
+    assert [item["index"] for item in records] == list(range(5))
+    assert records[0]["result"] == records[-1]["result"]
+    assert [item["error"]["code"] for item in records[1:4]] == [
+        "invalid_json_line",
+        "invalid_json_entity",
+        "entity_not_exact",
+    ]
+    monkeypatch.setattr("sys.stdin", StringIO(json.dumps(TROMP)))
+    assert main(["describe", "--jsonl"]) == 0
+    assert json.loads(capsys.readouterr().out)["result"]["status"] == "unspecified"
+
+
+def test_validation_helpers(api: SisoRef010API) -> None:
+    with pytest.raises(SisoRef010TypeError):
+        EntityType.from_string(cast(str, None))
+    with pytest.raises(SisoRef010TypeError):
+        EntityTypePrefix.from_values(cast(tuple[int, ...], (1, None)))
+    with pytest.raises(SisoRef010TypeError):
+        api.enumeration_tables(cast(str, 7))
+    for lookup in (api.resolve_entity, api.describe):
+        with pytest.raises(SisoRef010ValueError) as exc:
+            lookup((1, 3, 65536, 6, 4, 2, 0))
+        assert exc.value.code == "field_out_of_range"
+        assert exc.value.context["maximum"] == 65535
+    if 0 < sys.get_int_max_str_digits() < 5000:
+        with pytest.raises(SisoRef010ValueError) as exc:
+            api.resolve_entity("1." + "9" * 5000)
+        assert exc.value.code == "invalid_entity_string"
+
+
+def test_cli_conflicting_formats(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(["describe", "--jsonl", "--text"])
+    assert exc.value.code == 2
+    assert "reads stdin" in capsys.readouterr().err

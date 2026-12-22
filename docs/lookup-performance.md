@@ -74,6 +74,43 @@ A lower load peak is not evidence of a smaller retained working set. This tool
 records trends, not pass/fail thresholds: shared-machine noise and dependency
 changes must be checked before treating small differences as regressions.
 
+## Compare repeated and changing numeric inputs
+
+An exact code repeated in a loop exercises the description cache. Measure
+a changing stream separately. For each checkout, run the following in a
+fresh interpreter against the same installed dependencies and bundled data.
+The first call includes initialization of the resolution indexes. The changing
+input deliberately includes unknown suffixes and exceeds the 512-entry cache.
+
+```python
+import gc
+from time import perf_counter_ns
+
+from siso_ref010 import SisoRef010API
+
+api = SisoRef010API.bundled(37)
+code = (1, 3, 153, 6, 4, 2, 0)
+
+
+def microseconds_per_call(lookup, codes):
+    gc.collect()
+    start = perf_counter_ns()
+    for fields in codes:
+        lookup(fields)
+    return (perf_counter_ns() - start) / 1000 / len(codes)
+
+
+print("First description", microseconds_per_call(api.describe, [code]))
+print("Repeated description", microseconds_per_call(api.describe, [code] * 5000))
+changing = [(1, 3, 153, 6, 4, i >> 8, i % 256) for i in range(2000)]
+print("Changing description", microseconds_per_call(api.describe, changing))
+print("Repeated resolution", microseconds_per_call(api.resolve_entity, [code] * 25))
+```
+
+Alternate checkout order between pairs of runs. Compare medians separately for
+each operation. These timings exclude loading the edition. Use the steady-state
+benchmark above to measure load time and memory.
+
 ## Ongoing performance checks
 
 For every loading or memory change, compare the previous revision with the

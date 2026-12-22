@@ -6,7 +6,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ._version import __version__
 from .catalog import ReferenceCatalog
@@ -765,12 +765,15 @@ class HistoryPoint(ComparisonModel):
 class ValueHistory(ComparisonModel):
     kind: Literal["entity", "enumeration"]
     target: str
+    requested_entity: EntityType | None = Field(default=None, exclude=True, repr=False)
     points: tuple[HistoryPoint, ...]
 
     @property
     def entity(self) -> EntityType | None:
         """The complete requested entity for entity histories."""
-        return EntityType.from_string(self.target.removeprefix("entity:")) if self.kind == "entity" else None
+        if self.kind != "entity":
+            return None
+        return self.requested_entity or EntityType.from_string(self.target.removeprefix("entity:"))
 
 
 def _as_value_record(value: EditionValue) -> ValueRecord:
@@ -1473,7 +1476,12 @@ def entity_history(
                 candidates=resolution.ambiguous_candidates,
             )
         )
-    return ValueHistory(kind="entity", target="entity:" + ".".join(map(str, values)), points=tuple(points))
+    return ValueHistory(
+        kind="entity",
+        requested_entity=parsed,
+        target="entity:" + ".".join(map(str, values)),
+        points=tuple(points),
+    )
 
 
 def enumeration_history(

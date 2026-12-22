@@ -10,14 +10,16 @@ from enum import StrEnum
 from functools import cached_property
 from typing import Literal, TypeAlias, cast
 
-from pydantic import BaseModel, ConfigDict, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from ._version import __version__
-from .errors import SisoRef010ValueError
+from .errors import SisoRef010TypeError, SisoRef010ValueError
+from .models._fields import NAMES
 from .models._inputs import EntityInput, typed_entity
 from .models._inputs import entity_fields as _entity_fields
 from .models.entity import EntityType, EntityTypePrefix
 from .models.standard import (
+    EntityBranch,
     EntityTypeStandard,
     EnumerationTable,
     EnumerationTableIndex,
@@ -215,6 +217,7 @@ class EntityResolution(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     code: str
+    requested_fields: tuple[int, ...] = Field(default=(), exclude=True, repr=False)
     status: ResolutionStatus
     requested_depth: int
     matched_depth: int
@@ -229,7 +232,11 @@ class EntityResolution(BaseModel):
     @property
     def entity(self) -> EntityType | EntityTypePrefix:
         """The requested code, retaining unknown fields and the original prefix depth."""
-        return typed_entity(tuple(map(int, self.code.split("."))))
+        return typed_entity(self.requested_fields or _entity_fields(self.code))
+
+    @property
+    def is_exact(self) -> bool:
+        return self.status is ResolutionStatus.EXACT
 
     @computed_field
     @property
@@ -249,8 +256,7 @@ class EntityResolution(BaseModel):
     @property
     def not_supplied_components(self) -> tuple[str, ...]:
         """Trailing DIS fields omitted by the caller, regardless of match outcome."""
-        names = ("kind", "domain", "country", "category", "subcategory", "specific", "extra")
-        return names[self.requested_depth :]
+        return NAMES[self.requested_depth :]
 
 
 class EnumerationValueResolution(BaseModel):
@@ -264,6 +270,19 @@ class EnumerationValueResolution(BaseModel):
     table: EnumerationTableInfo | None
     tables: tuple[EnumerationTableInfo, ...]
     matches: tuple[EditionValue, ...]
+
+    @property
+    def is_exact(self) -> bool:
+        return self.status is EnumerationValueStatus.EXACT
+
+    @property
+    def match(self) -> EditionValue | None:
+        if (
+            self.status in (EnumerationValueStatus.EXACT, EnumerationValueStatus.RANGE)
+            and len(self.matches) == 1
+        ):
+            return self.matches[0]
+        return None
 
 
 class EditionExampleKind(StrEnum):
@@ -662,33 +681,41 @@ def _walk_entity_records(
     entry: ReferenceEntry,
     parents: tuple[int, ...],
     parent_path: tuple[str, ...],
+    target: tuple[int, ...] | None = None,
 ) -> Iterator[
     tuple[ReferenceEntry, tuple[int, ...], tuple[str, ...], EnumerationTable | None, SourceInfo | None]
 ]:
     """Traverse source rows without constructing result models."""
+    if target is not None and len(parents) >= len(target):
+        return
+    selected = target[len(parents)] if target is not None else None
     if entry.tag == "subcategory_xref":
         raw_uid = entry.source.get("xref")
         tables = _referenced_tables(raw_uid, enumerations_by_uid)
         for table in tables:
             for row in table.entries:
+                if selected is not None and selected not in _entry_numeric_values(row):
+                    continue
                 label = row.description or f"<{row.tag}>"
                 if _entry_has_value(row):
                     codes = (*parents, row.value) if row.value is not None else parents
                     yield row, codes, (*parent_path, label), table, entry.source
-                for value in _entry_numeric_values(row):
+                for value in (selected,) if selected is not None else _entry_numeric_values(row):
                     for child in entry.children:
                         yield from _walk_entity_records(
-                            enumerations_by_uid, child, (*parents, value), (*parent_path, label)
+                            enumerations_by_uid, child, (*parents, value), (*parent_path, label), target
                         )
+        return
+    if selected is not None and selected not in _entry_numeric_values(entry):
         return
     label = entry.description or f"<{entry.tag}>"
     path = (*parent_path, label)
     if _entry_has_value(entry):
         codes = (*parents, entry.value) if entry.value is not None else parents
         yield entry, codes, path, None, None
-    for value in _entry_numeric_values(entry):
+    for value in (selected,) if selected is not None else _entry_numeric_values(entry):
         for child in entry.children:
-            yield from _walk_entity_records(enumerations_by_uid, child, (*parents, value), path)
+            yield from _walk_entity_records(enumerations_by_uid, child, (*parents, value), path, target)
 
 
 def _walk_entity_entries(
@@ -696,9 +723,10 @@ def _walk_entity_entries(
     entry: ReferenceEntry,
     parents: tuple[int, ...],
     parent_path: tuple[str, ...],
+    target: tuple[int, ...] | None = None,
 ) -> Iterator[EditionValue]:
     for row, codes, path, table, reference_source in _walk_entity_records(
-        enumerations_by_uid, entry, parents, parent_path
+        enumerations_by_uid, entry, parents, parent_path, target
     ):
         yield _edition_value(
             kind=EditionValueKind.ENTITY_TYPE,
@@ -736,7 +764,7 @@ class EditionInspector:
     def enumeration_tables(self, query: str | None = None) -> tuple[EnumerationTableInfo, ...]:
         """List tables, optionally matching their names or applicability text."""
         if query is not None and not isinstance(cast(object, query), str):
-            raise TypeError("query must be a string or None")
+            raise SisoRef010TypeError("query must be a string or None", code="invalid_enumeration_query")
         normalized = query.casefold() if query is not None else None
         tables: list[EnumerationTableInfo] = []
         for table in self.standard.enumerations:
@@ -948,51 +976,54 @@ class EditionInspector:
             limit=limit,
         )
 
+    @cached_property
+    def _branches(self) -> dict[tuple[int, int], list[EntityBranch]]:
+        """Keep source order across generic and country-specific branches."""
+        groups: dict[tuple[int, int], list[EntityBranch]] = {}
+        for branch in self.standard.entity_types:
+            groups.setdefault((branch.kind, branch.domain), []).append(branch)
+        return groups
+
+    @cached_property
+    def _tables(self) -> EnumerationTableIndex:
+        return self.standard.enumeration_uid_index
+
     def entity_path(self, entity_fields: EntityInput) -> tuple[EditionValue, ...]:
-        """Return entity hierarchy records that contribute to a seven-field code."""
-        if not isinstance(entity_fields, tuple):
-            entity_fields = _entity_fields(entity_fields)
-        if not 4 <= len(entity_fields) <= 7:
-            raise ValueError("entity_fields must contain four through seven hierarchy values")
-        if any(
-            isinstance(value, bool) or not isinstance(cast(object, value), int) for value in entity_fields
-        ):
-            raise TypeError("entity_fields must contain integers, not booleans")
-        if any(value < 0 for value in entity_fields):
-            raise ValueError("entity_fields must contain nonnegative values")
+        """Visit only source branches matching the requested hierarchy."""
+        if isinstance(entity_fields, tuple) and any(isinstance(value, bool) for value in entity_fields):
+            raise SisoRef010TypeError(
+                "entity_fields must contain integers, not booleans", code="invalid_field_type"
+            )
+        fields = _entity_fields(entity_fields)
+        if len(fields) < 4:
+            raise SisoRef010ValueError(
+                "entity_fields must contain four through seven hierarchy values", code="invalid_path_length"
+            )
+        return self._matching_path(fields)
+
+    def _matching_path(self, fields: tuple[int, ...]) -> tuple[EditionValue, ...]:
         matches: list[EditionValue] = []
-        for value in self.values(kind=EditionValueKind.ENTITY_TYPE):
-            codes = value.hierarchy_codes
-            if not codes or len(codes) > len(entity_fields):
+        for branch in self._branches.get((fields[0], fields[1]), ()):
+            if branch.country not in (0, fields[2]):
                 continue
-            if not _codes_match(codes, entity_fields):
-                continue
-            is_range = value.value is None and value.value_min is not None and value.value_max is not None
-            if is_range:
-                if len(entity_fields) <= len(codes) or not _contains(value, entity_fields[len(codes)]):
+            prefix = (branch.kind, branch.domain, branch.country)
+            path = (f"kind {branch.kind}", f"domain {branch.domain}", f"country {branch.country}")
+            for entry in branch.categories:
+                # Skip unrelated scalar categories before creating their traversal iterators.
+                if entry.value is not None and entry.value != fields[3]:
                     continue
-            if value.value is not None and value.hierarchy_codes[-1] != value.value:
-                continue
-            if value.value is None and not is_range:
-                continue
-            if value.value is not None or is_range:
-                matches.append(value)
+                matches.extend(_walk_entity_entries(self._tables, entry, prefix, path, fields))
         return tuple(sorted(matches, key=_entity_depth))
 
     def resolve_entity(self, entity_fields: EntityInput) -> EntityResolution:
         """Resolve a full entity code or prefix without hiding unknown components."""
-        if not isinstance(entity_fields, tuple):
-            entity_fields = _entity_fields(entity_fields)
-        if not 1 <= len(entity_fields) <= 7:
-            raise ValueError("entity_fields must contain one through seven fields")
-        if any(
-            isinstance(value, bool) or not isinstance(cast(object, value), int) for value in entity_fields
-        ):
-            raise TypeError("entity_fields must contain integers, not booleans")
-        if any(value < 0 for value in entity_fields):
-            raise ValueError("entity_fields must contain nonnegative values")
-
-        field_names = ("kind", "domain", "country", "category", "subcategory", "specific", "extra")
+        entity_fields = _entity_fields(entity_fields)
+        if not entity_fields:
+            raise SisoRef010ValueError(
+                "Supply at least kind to resolve a prefix. Use kinds() to browse available codes.",
+                code="empty_entity_prefix",
+            )
+        field_names = NAMES
         requested_code = ".".join(map(str, entity_fields))
         matched_path: list[EditionValue] = []
         ambiguous_candidates: tuple[EditionValue, ...] = ()
@@ -1007,19 +1038,14 @@ class EditionInspector:
             component = field_names[field_index]
             if field_index == 0:
                 known = self._has_enumeration_value("Entity Kind", selected_value) or any(
-                    branch.kind == selected_value for branch in self.standard.entity_types
+                    kind == selected_value for kind, _ in self._branches
                 )
             elif field_index == 1:
-                known = any(
-                    branch.kind == entity_fields[0] and branch.domain == selected_value
-                    for branch in self.standard.entity_types
-                )
+                known = (entity_fields[0], selected_value) in self._branches
             else:
                 known = self._has_enumeration_value("Country", selected_value) or any(
-                    branch.kind == entity_fields[0]
-                    and branch.domain == entity_fields[1]
-                    and branch.country == selected_value
-                    for branch in self.standard.entity_types
+                    branch.country == selected_value
+                    for branch in self._branches.get((entity_fields[0], entity_fields[1]), ())
                 )
             if selected_value == 0 and not known:
                 unspecified_components.extend(
@@ -1045,7 +1071,7 @@ class EditionInspector:
             matched_depth = field_index + 1
 
         records: tuple[EditionValue, ...] = (
-            self.entity_path(entity_fields)
+            self._matching_path(entity_fields)
             if len(entity_fields) >= 4 and not unresolved_components and not stop_resolution
             else ()
         )
@@ -1144,6 +1170,7 @@ class EditionInspector:
 
         return EntityResolution(
             code=requested_code,
+            requested_fields=entity_fields,
             status=status,
             requested_depth=len(entity_fields),
             matched_depth=matched_depth,
@@ -1167,18 +1194,24 @@ class EditionInspector:
             ambiguous_candidates=ambiguous_candidates,
         )
 
+    @cached_property
+    def _root_codes(self) -> dict[str, tuple[set[int], list[range]]]:
+        """Index only the two root enumerations. Never expand a source range."""
+        codes: dict[str, tuple[set[int], list[range]]] = {}
+        for table in self.standard.enumerations:
+            if table.name not in ("Country", "Entity Kind"):
+                continue
+            scalars, ranges = codes.setdefault(table.name, (set(), []))
+            for entry in _walk_reference_entries(table.entries):
+                if entry.value is not None:
+                    scalars.add(entry.value)
+                elif entry.value_min is not None and entry.value_max is not None:
+                    ranges.append(range(entry.value_min, entry.value_max + 1))
+        return codes
+
     def _has_enumeration_value(self, name: str, value: int) -> bool:
-        return any(
-            entry.value == value
-            or (
-                entry.value_min is not None
-                and entry.value_max is not None
-                and entry.value_min <= value <= entry.value_max
-            )
-            for table in self.standard.enumerations
-            if table.name == name
-            for entry in _walk_reference_entries(table.entries)
-        )
+        codes = self._root_codes.get(name)
+        return codes is not None and (value in codes[0] or any(value in span for span in codes[1]))
 
     def search(self, query: str, *, limit: int | None = 100, offset: int = 0) -> EditionSearchResults:
         """Search in stable order; see ``matched_fields`` on each result."""
@@ -1966,9 +1999,15 @@ def _validate_limit(limit: int | None) -> None:
 
 def _validate_nonnegative_integer(value: int, label: str) -> None:
     if isinstance(value, bool) or not isinstance(cast(object, value), int):
-        raise TypeError(f"{label} must be an integer")
+        raise SisoRef010TypeError(
+            f"{label} must be an integer",
+            code="invalid_integer_type",
+            context={"field": label, "value": value},
+        )
     if value < 0:
-        raise ValueError(f"{label} must be nonnegative")
+        raise SisoRef010ValueError(
+            f"{label} must be nonnegative", code="negative_integer", context={"field": label, "value": value}
+        )
 
 
 def _collect_source_uuid(
@@ -2152,13 +2191,6 @@ def _stable_value_key(value: EditionValue) -> tuple[object, ...]:
         value.description or "",
         value.uuid or "",
         value.path,
-    )
-
-
-def _codes_match(codes: tuple[int, ...], entity_fields: tuple[int, ...]) -> bool:
-    return all(
-        code == entity_fields[index] or (index == 2 and code == 0 and entity_fields[index] != 0)
-        for index, code in enumerate(codes)
     )
 
 

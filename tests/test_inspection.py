@@ -142,6 +142,10 @@ def test_entity_resolution_distinguishes_exact_unspecified_partial_and_unknown()
     unknown = api.resolve_entity("1.1.153.2.5.5.10")
     unknown_prefix = api.resolve_entity("1.1.153.2.5.10")
 
+    assert api.describe_exact(exact.entity).description == "Specific extra"
+    assert api.describe((1, 1, 153, 2, 8, 0, 0)).description == "Referenced value"
+    ranged = api.describe((1, 1, 153, 2, 11, 0, 0))
+    assert ranged.description == "Reserved values" and ranged.matched_depth == 5
     assert exact.status.value == "exact"
     assert exact.requested_depth == 7
     assert exact.matched_depth == 7

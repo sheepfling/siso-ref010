@@ -27,13 +27,19 @@ flowchart LR
 - `projection.py` contains the transformations from a standard to lookup indexes.
   `build_catalog_data()` returns a frozen `CatalogData` with read-only mappings
   and typed `CatalogChild` records keyed by entity prefix.
-- `catalog.py` provides lookup operations over `CatalogData`. It holds the
-  immutable projection and two query caches; rebuilding data happens in the projection.
+- `catalog.py` provides lookup operations over `CatalogData`. It caches child
+  mappings for stored prefixes and indexes duplicate root labels on demand.
+- `models/_fields.py` defines the wire order, widths and decimal syntax.
+  `models/_inputs.py` normalizes complete codes and contiguous prefixes.
 - `models/entity.py` defines the seven-field DIS `EntityType` and its key,
   string, and byte representations.
 - `models/codes.py` defines nominal integer types so kind, country, domain, and
   hierarchy-code mappings remain distinct to static type checkers.
 - `api.py` combines catalog operations into immutable Pydantic results.
+  `_descriptions.py` handles per-edition description caching and stream errors.
+  Each API holds at most 512 recent description summaries keyed by numeric
+  fields. It creates fresh results and replaces the cache on the next lookup
+  after a catalog rebuild.
 - `query_backend.py` defines the swappable source-record query contract and the
   default in-memory implementation with per-field postings and range indexes.
 - `inspection.py` queries the preserved edition source model for table, row,
@@ -60,10 +66,16 @@ bytes by version; the parser constructs the source model; the projection builds
 the lookup view. `SisoRef010API.iter_editions()` applies one query to selected
 versions without eagerly parsing every edition.
 
-Exact lookup and hierarchy choices use the mapping indexes in
-`ReferenceCatalog`. Structured entity searches go through the independent
+Descriptions and hierarchy choices use the mapping indexes in
+`ReferenceCatalog`. The inspector resolves a code by following matching
+branches in source order, including generic country entries and references.
+It indexes the kind and country tables on first use. A single description
+does not materialize the full set of edition rows.
+
+Structured entity searches go through the independent
 `EntityQueryBackend` protocol. `MappingEntityQueryBackend` is the default and
-indexes each entity-code field separately while retaining stable source order.
+scans rows until warmup, retaining at most the last limited page. Warmup
+releases that page and indexes each field while retaining source order.
 Bundled `CatalogData` projections use a `WeakValueDictionary`: live catalogs can
 share an immutable projection, while unused editions can be released. Each catalog
 instance keeps its own mutable query caches.

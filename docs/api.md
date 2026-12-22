@@ -3,9 +3,10 @@
 `SisoRef010API` is the main entry point. It returns frozen Pydantic models and
 does not print or exit the process.
 
-The supported top-level imports are `SisoRef010API`, `BundledEdition`,
-`BundledStandards`, `EntityType`,
-`EntityTypePrefix`, `Collection`, the field-code `NewType`s, the key conversion
+Top-level imports include `SisoRef010API`, `BundledEdition`, `BundledStandards`,
+`EntityInput`, `EntityType`, `EntityTypePrefix`, `EntityDescription`,
+`EntityLookupError`, `EntityResolution`, `ResolutionStatus`, `SearchHit`,
+`Collection`, the field-code `NewType`s, the key conversion
 functions, and the `SisoRef010Error` exception family. They are listed in
 `siso_ref010.__all__`. Import parser, catalog, inspection, comparison, and
 reporting details from their corresponding modules; those specialized contracts
@@ -57,10 +58,35 @@ assert (
 | Independent fields | `api.query_entities(country=153, category=6)` |
 | Enumeration UID and value | `api.resolve_enumeration_value(4, 1)` |
 
-The `EntityInput` type in `siso_ref010.api` covers tuples, dotted text,
+The `EntityInput` type in `siso_ref010` covers tuples, dotted text,
 `EntityType` and `EntityTypePrefix`. Pass all seven fields to `describe()`,
 `encode_entity()` and `entity_history()`. Use `EntityType.from_key(key)` or
 `EntityType.from_bytes(data)` to reuse a packed value across operations.
+
+Use integers from 0 through 255, except for country, which allows 0 through
+65535. Booleans and floats are rejected. Wire input accepts `bytes`,
+`bytearray` and `memoryview` with exactly eight bytes. Catch `SisoRef010Error`
+for a lookup failure and inspect its `code` and `context`.
+
+### Check what actually matched
+
+The short description can be the last known ancestor. In v37 both codes below
+show the same ship. Only the second has an unrecognized nonzero extra.
+
+```python
+unknown = api.describe((1, 3, 153, 6, 4, 2, 255))
+assert details.description == unknown.description == "F803 Tromp"
+assert details.unspecified_components == ("extra",)
+assert unknown.unresolved_components == ("extra",)
+assert unknown.matched_depth == 6 and not unknown.is_exact
+assert api.describe_exact((1, 2, 225, 1, 3, 3, 4)).is_exact
+```
+
+`describe_exact()` raises `entity_not_exact` for unknown or unspecified
+fields. Errors for invalid inputs and ambiguous source rows remain distinct.
+Exact means the edition resolves all seven fields. This can include a defined
+zero, a generic country row, a range or a cross-reference. For the source rows
+and match modes use `api.resolve_entity(code)`.
 
 ### Keep the original field depth
 
@@ -97,8 +123,15 @@ fields. Continue with `categories()`, `subcategories()`, `specifics()` and
 return the same `Choices` as `choices(collection, prefix)`. Inspect each
 item's `value`, `description` and `ambiguous` flag.
 
+`children()` accepts a prefix, resolution, search hit, scalar entity row or a
+choice with a path. From a domain it lists the global countries with the
+selected kind and domain attached. A choice from `countries()` alone lacks
+those parents. Supply them with `categories(kind, domain, country)`. For
+a range, select a concrete value first. Extra is the last field.
+
 ```python
-for choice in api.categories(kind=1, domain=3, country=153).items:
+assert api.children(prefix) == api.categories(kind=1, domain=3, country=153)
+for choice in api.children(prefix).items:
     print(choice.value, choice.description)
 
 for table in api.enumeration_tables("PDU Type"):
@@ -112,6 +145,18 @@ case-insensitive substring of the name or applicability. Use
 `find_enumeration_tables()` for an exact name. Omitting `value` lists all
 rows for the UID. Duplicate definitions and ranges remain visible.
 
+Pass a table, UID or exact name to `resolve_enumeration()`. A table object
+selects by UID in the current edition. All three forms expose `.status`,
+`.is_exact` and `.match`. A single range match provides a row but sets
+`is_exact` to false. Missing or ambiguous matches return `None` for `.match`.
+
+```python
+table = api.find_enumeration_tables("DIS-PDU Type")[0]
+by_uid = api.resolve_enumeration(table.uid, 1)
+assert by_uid == api.resolve_enumeration(table, 1)
+assert by_uid.match == api.resolve_enumeration(table.name, 1).match
+```
+
 ## Describe a batch
 
 `describe_many()` consumes an iterable once and returns a tuple in input
@@ -121,18 +166,19 @@ Use `errors="collect"` to keep the other results. Exceptions raised by the
 input iterator still propagate.
 
 ```python
-from siso_ref010.api import EntityLookupError
+from siso_ref010 import EntityLookupError
 
 for item in api.describe_many([code, (1, 3), code.to_string()], errors="collect"):
     if isinstance(item, EntityLookupError):
-        print(item.index, item.code, item.message)
+        print(item.index, item.code, item.message, item.context)
     else:
         print(item.display_description)
 ```
 
-A valid code without an exact source match follows the same rules as a single
-`describe()`. Use `resolve_entity()` when you need the match status. For a
-continuous feed, submit bounded batches because each call retains its results.
+Use `iter_descriptions()` to read one input per iteration for a continuous
+feed. Both methods default to the same match policy as `describe()`.
+Pass `exact=True` for the policy of `describe_exact()`. See the
+[streaming example](consumer-integration.md#process-a-stream).
 
 ## Choose an edition
 
@@ -177,7 +223,7 @@ or `explain_entity()` when you have a shorter prefix.
 Use `details.description` for the short label or `details.display_description`
 for the hierarchy. The display label reports missing zero fields as unspecified
 and missing nonzero fields as unknown. The historical `qualified_description`
-and CLI `--qualified` output keep labels such as `Unknown extra 0` for compatibility.
+retains labels such as `Unknown extra 0`. CLI `--qualified` uses `display_description`.
 
 Resolution results distinguish exact, partial, unspecified, unknown, and
 ambiguous values. An ambiguous lookup returns its candidates instead of
@@ -210,6 +256,10 @@ getters raise `ambiguous_enumeration_name` when a code has multiple source rows.
 
 Description search returns one hit per entity code. It matches text at any
 hierarchy level and displays the deepest effective description for that code.
+Each hit preserves the effective depth in `source_depth`. Use `hit.source_entity`
+for the original prefix or full entity and `hit.entity` for the zero-padded
+seven-field representation. Pass the hit directly to `api.children(hit)` to
+continue browsing a prefix.
 The default result limit is 100; pass `limit=None` to return every match. A
 limit bounds the returned page, not the catalog search work.
 If multiple source rows at that depth share the code,

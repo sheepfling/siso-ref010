@@ -16,6 +16,7 @@ from ..api import (
     decode_key,
     encode_entity,
 )
+from ..cli import _describe
 from ..comparison import (
     ApplicationMigration,
     ChangeAction,
@@ -292,11 +293,18 @@ def _handle_api_command(command: str, args: argparse.Namespace, machine: bool, a
         ):
             print(f"{label}: {count}")
     elif command == "describe":
-        description = api.describe(cast(str, args.entity))
+        code = _describe.read_code(args)
+        description = api.describe_exact(code) if args.exact else api.describe(code)
         if machine:
             write_json_result(command, description)
         else:
-            print(description.qualified_description if args.qualified else description.description)
+            print(description.display_description if args.qualified else description.description)
+            if description.unresolved_components:
+                missing = ", ".join(description.unresolved_components)
+                print(
+                    f"Unknown fields: {missing}. Matched depth {description.matched_depth}/7.",
+                    file=sys.stderr,
+                )
     elif command == "search":
         limit = cast(int, args.limit)
         results = api.search(cast(str, args.query), limit=None if limit == 0 else limit)
@@ -343,7 +351,7 @@ def _handle_api_command(command: str, args: argparse.Namespace, machine: bool, a
                 print(f"{choice.value}: {choice.description}{suffix}")
 
 
-def _handle_command(command: str, args: argparse.Namespace, machine: bool) -> None:
+def _handle_command(command: str, args: argparse.Namespace, machine: bool) -> int:
     if args.warmup and command in {"versions", "dump", "history", "compare", "key"}:
         raise ValueError("--warmup applies only to commands that load an edition API")
     if command == "versions":
@@ -404,7 +412,12 @@ def _handle_command(command: str, args: argparse.Namespace, machine: bool) -> No
                     f"Warmed {result.backend} for {result.title} ({result.date}): {count}",
                     file=sys.stderr,
                 )
+        if command == "describe" and args.jsonl:
+            if args.entity or args.qualified or args.output_format is not None:
+                raise ValueError("--jsonl reads stdin and writes JSON Lines. Use it alone or with --exact.")
+            return _describe.process_lines(api, exact=args.exact)
         _handle_api_command(command, args, machine, api)
+    return 0
 
 
 def _configure_cli_output_encoding() -> None:
@@ -417,7 +430,7 @@ def _configure_cli_output_encoding() -> None:
 
 def _text_error_message(error: SisoRef010Error) -> str:
     """Include candidate labels from structured ambiguity errors in text mode."""
-    message = str(error)
+    message = _describe.cli_message(error)
     candidates = error.context.get("candidate_descriptions")
     if isinstance(candidates, (tuple, list)) and candidates:
         descriptions = cast(tuple[object, ...] | list[object], candidates)
@@ -440,12 +453,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser(json_errors=requested_format == "json")
     args = parser.parse_args(arguments)
     command = cast(str, args.command)
-    machine = cast(str, args.output_format) == "json"
+    machine = cast(str | None, args.output_format) == "json"
     try:
-        _handle_command(command, args, machine)
+        return _handle_command(command, args, machine)
     except SisoRef010Error as exc:
         if machine:
-            write_json_error(str(exc), error_type(exc), command, exc)
+            write_json_error(_describe.cli_message(exc), error_type(exc), command, exc)
             parser.exit(2)
         parser.exit(2, f"{parser.prog}: error: {_text_error_message(exc)}\n")
     except (ValueError, TypeError, OSError) as exc:
@@ -459,4 +472,3 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             print("\nInterrupted.", file=sys.stderr)
         return 130
-    return 0

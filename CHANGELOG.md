@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Report match status and depth on descriptions. Add `describe_exact()`,
+  `iter_descriptions()`, typed hierarchy navigation and search source depth.
+- Accept numeric CLI fields, packed keys, wire hex and JSON Lines. Add
+  `--exact` and the `--kind` query alias. CLI `--qualified` now shows
+  unspecified zeros. The Python `qualified_description` remains available.
+- Validate field widths on inspection and prefix paths. Bound description
+  caching and visit matching source branches during resolution.
 - Accept numeric field tuples for entity lookups, choices, encoding and history.
   Add `describe_key()` and `describe_bytes()` for packed keys and DIS Entity Type bytes.
 - Add named lookups, typed results, hierarchy navigation and enumeration browsing.
