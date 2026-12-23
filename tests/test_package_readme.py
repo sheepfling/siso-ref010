@@ -6,27 +6,19 @@ import ast
 import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import Final, cast
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+_ROOT: Final[Path] = Path(__file__).resolve().parents[1]
 
 
 def _package_readme() -> str:
     # Execute the actual pure helper, not setup() or its command classes. Tests
     # should not require the build backend in the runtime test environment.
-    tree = ast.parse((ROOT / "setup.py").read_text(encoding="utf-8"))
+    tree = ast.parse((_ROOT / "setup.py").read_text(encoding="utf-8"))
     nodes: list[ast.stmt] = [
-        node
-        for node in tree.body
-        if (isinstance(node, ast.FunctionDef) and node.name == "package_readme")
-        or (
-            isinstance(node, ast.Assign)
-            and any(
-                isinstance(target, ast.Name) and target.id == "REPOSITORY_FILES" for target in node.targets
-            )
-        )
+        node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "package_readme"
     ]
     namespace: dict[str, object] = {"Path": Path, "re": re}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "setup.py readme helper", "exec"), namespace)
@@ -34,8 +26,8 @@ def _package_readme() -> str:
 
 
 def test_package_description_resolves_local_readme_links(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(ROOT)
-    readme_path = ROOT / "README.md"
+    monkeypatch.chdir(_ROOT)
+    readme_path = _ROOT / "README.md"
     readme = readme_path.read_text(encoding="utf-8")
     description = _package_readme()
     targets = re.findall(r"\]\(([^)]+)\)", readme)
@@ -44,7 +36,7 @@ def test_package_description_resolves_local_readme_links(monkeypatch: pytest.Mon
         if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:|//|#", target):
             assert f"]({target})" in description
             continue
-        assert (ROOT / target.split("#", 1)[0]).is_file()
+        assert (_ROOT / target.split("#", 1)[0]).is_file()
         assert f"](https://github.com/sheepfling/siso-ref010/blob/main/{target})" in description
     assert readme_path.read_text(encoding="utf-8") == readme
     assert "```python\n" in description

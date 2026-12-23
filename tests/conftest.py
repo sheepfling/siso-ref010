@@ -1,10 +1,6 @@
-from pathlib import Path
-
 import pytest
 
 from siso_ref010.catalog import ReferenceCatalog
-
-FIXTURES = Path(__file__).parent / "fixtures"
 
 
 @pytest.fixture(scope="session")

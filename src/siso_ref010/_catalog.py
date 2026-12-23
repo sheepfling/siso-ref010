@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from threading import RLock
-from typing import Self, cast
+from typing import Final, Self, cast
 from weakref import WeakValueDictionary
 
 from .errors import SisoRef010ValueError
@@ -26,8 +26,10 @@ from .parsing import EntityTypeXmlParser, PathInput
 from .projection import CatalogChild, CatalogData, ChildrenByPrefix, build_catalog_data
 from .sources import BUNDLED_STANDARD_SOURCE, BundledStandardSource, StandardSource
 
-_BUNDLED_CATALOG_DATA_CACHE: WeakValueDictionary[int, CatalogData] = WeakValueDictionary()
-_BUNDLED_CATALOG_DATA_CACHE_LOCK = RLock()
+# A live catalog holds its projection. Weak values release unused editions.
+# Serialize lookup and construction so concurrent callers share one projection.
+_BUNDLED_CATALOG_DATA_CACHE: Final[WeakValueDictionary[int, CatalogData]] = WeakValueDictionary()
+_BUNDLED_CATALOG_DATA_CACHE_LOCK: Final[RLock] = RLock()
 
 
 def _bundled_catalog_data(version: int) -> CatalogData:

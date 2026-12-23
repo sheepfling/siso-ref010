@@ -7,7 +7,7 @@ JSON-safe views. Use `ReferenceCatalog` and `EntityTypeXmlParser` for lower-leve
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import date as Date
 from enum import StrEnum
 from pathlib import Path
@@ -288,10 +288,10 @@ class Collection(StrEnum):
     @property
     def parent_count(self) -> int:
         """Number of entity fields required to select this collection."""
-        return _PARENT_COUNTS[self]  # noqa
+        return _PARENT_COUNTS[self]
 
 
-_PARENT_COUNTS: Final = MappingProxyType(
+_PARENT_COUNTS: Final[Mapping[Collection, int]] = MappingProxyType(
     {
         Collection.COUNTRIES: 0,
         Collection.KINDS: 0,

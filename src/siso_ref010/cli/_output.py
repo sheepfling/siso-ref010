@@ -5,14 +5,14 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Mapping
-from typing import TypedDict
+from typing import Final, TypedDict
 
 from pydantic import BaseModel
 
 from ..errors import SisoRef010Error
 from ..reporting import render_json_envelope
 
-JSON_SCHEMA_VERSION = 1
+_JSON_SCHEMA_VERSION: Final[int] = 1
 
 
 class _Message(TypedDict):
@@ -33,7 +33,7 @@ class _ErrorEnvelope(TypedDict):
 
 def write_json_result(command: str, result: BaseModel) -> None:
     """Write a result model using the versioned machine-readable envelope."""
-    print(render_json_envelope(result, command=command, schema_version=JSON_SCHEMA_VERSION))
+    print(render_json_envelope(result, command=command, schema_version=_JSON_SCHEMA_VERSION))
 
 
 def write_json_error(
@@ -50,7 +50,7 @@ def write_json_error(
         error = _Diagnostic(
             type=error_type, message=message, code=package_error.code, context=dict(package_error.context)
         )
-    envelope = _ErrorEnvelope(schema_version=JSON_SCHEMA_VERSION, command=command, error=error)
+    envelope = _ErrorEnvelope(schema_version=_JSON_SCHEMA_VERSION, command=command, error=error)
     print(json.dumps(envelope, ensure_ascii=False), file=sys.stderr)
 
 

@@ -4,6 +4,7 @@ import hashlib
 import json
 import sys
 from pathlib import Path
+from typing import Final
 
 import pytest
 from pydantic import ValidationError
@@ -15,7 +16,7 @@ from siso_ref010.parsing.xml import _XmlTextStream
 from siso_ref010.snapshots import available_snapshot_versions, read_snapshot_bytes
 from tools.siso_ref010.benchmark_cold_start import measure_child
 
-DIGESTS = Path(__file__).parent / "fixtures/standard-model-digests.json"
+_DIGESTS: Final[Path] = Path(__file__).parent / "fixtures/standard-model-digests.json"
 
 
 @pytest.mark.all_editions
@@ -24,7 +25,7 @@ def test_streamed_model_matches_original_tree_parser(version: int) -> None:
     # These are parsed-model output hashes, not the XML hashes in the source index.
     # Recorded before changing the parser, they include duplicate rows, annotations,
     # ranges, xrefs, and attribute ordering, not just lookup counts.
-    registry = json.loads(DIGESTS.read_text())
+    registry = json.loads(_DIGESTS.read_text())
     assert registry["schema_version"] == 2
     expected = registry["editions"][f"v{version}"]
     payload = read_snapshot_bytes(version)

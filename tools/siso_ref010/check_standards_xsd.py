@@ -11,17 +11,18 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 from xml.etree import ElementTree
 
 from pydantic import ValidationError
 
 from tools.siso_ref010.standard_metadata import ProvenanceEntry, ProvenanceRegistry, ValidationSchema
 
-DATA = Path("src/siso_ref010/data")
-STANDARDS = DATA / "standards"
-CURRENT_SCHEMA = DATA / "SISO-REF-010.xsd"
-HISTORICAL_SCHEMA_DIRECTORY = Path("tools/siso_ref010/standards-xsds")
-PROVENANCE = STANDARDS / "PROVENANCE.json"
+_DATA: Final[Path] = Path("src/siso_ref010/data")
+_STANDARDS: Final[Path] = _DATA / "standards"
+_CURRENT_SCHEMA: Final[Path] = _DATA / "SISO-REF-010.xsd"
+_HISTORICAL_SCHEMA_DIRECTORY: Final[Path] = Path("tools/siso_ref010/standards-xsds")
+_PROVENANCE: Final[Path] = _STANDARDS / "PROVENANCE.json"
 
 
 def _version(path: Path) -> int:
@@ -51,17 +52,17 @@ class _Registries:
 
 
 def _load_registries() -> _Registries:
-    registry = ProvenanceRegistry.model_validate_json(PROVENANCE.read_bytes())
+    registry = ProvenanceRegistry.model_validate_json(_PROVENANCE.read_bytes())
     editions = {entry.version: entry for entry in registry.entries}
     artifacts = [artifact for artifact in registry.artifacts if artifact.file == "data/SISO-REF-010.xsd"]
     if len(artifacts) != 1:
         raise ValueError("Provenance registry must identify exactly one packaged namespace 2.7 XSD")
     xsd_artifact = artifacts[0]
-    current_hash = hashlib.sha256(CURRENT_SCHEMA.read_bytes()).hexdigest()
+    current_hash = hashlib.sha256(_CURRENT_SCHEMA.read_bytes()).hexdigest()
     if current_hash != xsd_artifact.sha256:
         raise ValueError("Packaged namespace 2.7 XSD does not match the provenance registry")
     current_namespace = xsd_artifact.schema_namespace
-    if _schema_namespace(CURRENT_SCHEMA) != current_namespace:
+    if _schema_namespace(_CURRENT_SCHEMA) != current_namespace:
         raise ValueError("Packaged XSD namespace does not match the provenance registry")
 
     historical: dict[int, ValidationSchema] = {}
@@ -71,7 +72,7 @@ def _load_registries() -> _Registries:
         if row.version not in editions:
             raise ValueError(f"Historical XSD manifest references unbundled v{row.version}")
         schema_path = Path(row.path)
-        if schema_path.parent != HISTORICAL_SCHEMA_DIRECTORY or not schema_path.is_file():
+        if schema_path.parent != _HISTORICAL_SCHEMA_DIRECTORY or not schema_path.is_file():
             raise ValueError(f"Historical XSD is missing or escapes its directory: {schema_path}")
         digest = hashlib.sha256(schema_path.read_bytes()).hexdigest()
         if digest != row.sha256:
@@ -125,7 +126,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     failures = 0
     not_run = 0
     passed = 0
-    all_xml_files = {_version(path): path for path in STANDARDS.glob("v*.xml")}
+    all_xml_files = {_version(path): path for path in _STANDARDS.glob("v*.xml")}
     if args.versions is None:
         missing_xml = editions.keys() - all_xml_files.keys()
         unregistered_xml = all_xml_files.keys() - editions.keys()
@@ -182,7 +183,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             schema_namespace = entry.schema_namespace
             schema_sha256 = historical.sha256
         elif source_namespace == registries.current_namespace:
-            schema_path = CURRENT_SCHEMA
+            schema_path = _CURRENT_SCHEMA
             schema_namespace = registries.current_namespace
             schema_sha256 = registries.current_sha256
         else:

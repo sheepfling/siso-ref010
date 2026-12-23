@@ -16,14 +16,21 @@ from hashlib import sha256
 from pathlib import Path
 from statistics import median
 from time import perf_counter_ns
-from typing import Any, TypeVar
+from typing import Any, Final, TypeVar
+
+# Direct script runs must use the driver's settings even when benchmarking
+# an older checkout that does not contain this module.
+if __spec__ is not None:
+    from ._environment import checkout_environment
+else:
+    from _environment import checkout_environment
 
 if sys.platform == "darwin" or sys.platform == "linux":
     import resource
 
 _T = TypeVar("_T")
-DEFAULT_CODE = "1.2.225.7.8.7.1"
-MIB = 2**20
+_DEFAULT_CODE: Final[str] = "1.2.225.7.8.7.1"
+_MIB: Final[int] = 2**20
 
 
 def current_rss_mib() -> float | None:
@@ -31,7 +38,7 @@ def current_rss_mib() -> float | None:
     try:
         if sys.platform == "linux":
             resident_pages = int(Path("/proc/self/statm").read_text().split()[1])
-            return resident_pages * os.sysconf("SC_PAGE_SIZE") / MIB
+            return resident_pages * os.sysconf("SC_PAGE_SIZE") / _MIB
         if sys.platform == "darwin":
 
             class TaskBasicInfo(ctypes.Structure):
@@ -50,7 +57,7 @@ def current_rss_mib() -> float | None:
             info = TaskBasicInfo()
             count = ctypes.c_uint(ctypes.sizeof(info) // ctypes.sizeof(ctypes.c_int))
             status = lib.task_info(lib.mach_task_self(), 20, ctypes.byref(info), ctypes.byref(count))
-            return info.resident_size / MIB if status == 0 else None
+            return info.resident_size / _MIB if status == 0 else None
     except (OSError, ValueError, IndexError, AttributeError):
         return None
     return None
@@ -64,7 +71,7 @@ def peak_rss_mib() -> float | None:
         unit = 1024
     else:
         return None
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit / MIB
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit / _MIB
 
 
 class Measurements:
@@ -90,8 +97,8 @@ class Measurements:
             else None,
             "process_current_rss_mib": current_rss_mib(),
             "process_peak_rss_mib": peak_rss_mib(),
-            "traced_retained_mib": retained / MIB if retained is not None else None,
-            "traced_stage_peak_mib": peak / MIB if peak is not None else None,
+            "traced_retained_mib": retained / _MIB if retained is not None else None,
+            "traced_stage_peak_mib": peak / _MIB if peak is not None else None,
         }
         return result
 
@@ -197,7 +204,7 @@ def sample(checkout: Path, version: int, code: str, count: int, warmup: bool, tr
         command.append("--warmup")
     if trace:
         command.append("--trace")
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(checkout / "src"), str(checkout))))
+    env = checkout_environment(checkout)
     result = subprocess.run(command, cwd=checkout, env=env, check=True, capture_output=True, text=True)
     return json.loads(result.stdout)
 
@@ -246,7 +253,7 @@ def main() -> int:
     parser.add_argument("--versions", nargs="+", type=int)
     parser.add_argument("--iterations", type=int, default=3)
     parser.add_argument("--lookups", type=int, default=10000)
-    parser.add_argument("--code", default=DEFAULT_CODE)
+    parser.add_argument("--code", default=_DEFAULT_CODE)
     parser.add_argument("--warmup", action="store_true")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--child", type=int, help=argparse.SUPPRESS)

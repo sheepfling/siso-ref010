@@ -42,7 +42,7 @@ def test_default_validation_requires_xml_for_every_registry_edition(
 ) -> None:
     registry_data = check_standards_xsd._load_registries()
     (tmp_path / "v37.xml").touch()
-    monkeypatch.setattr(check_standards_xsd, "STANDARDS", tmp_path)
+    monkeypatch.setattr(check_standards_xsd, "_STANDARDS", tmp_path)
     monkeypatch.setattr(check_standards_xsd, "_load_registries", lambda: registry_data)
     monkeypatch.setattr(check_standards_xsd.shutil, "which", lambda _: "/usr/bin/xmllint")
 

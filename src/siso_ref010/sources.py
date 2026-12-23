@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Final, Protocol
 
 from .snapshots import available_snapshot_versions, read_snapshot_bytes
 
@@ -39,4 +39,5 @@ class BundledStandardSource:
         return read_snapshot_bytes(version)
 
 
-BUNDLED_STANDARD_SOURCE = BundledStandardSource()
+# The shared default is stateless. Index and payload caching belong to snapshots.
+BUNDLED_STANDARD_SOURCE: Final[BundledStandardSource] = BundledStandardSource()

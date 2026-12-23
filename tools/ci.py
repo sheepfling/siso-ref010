@@ -8,12 +8,13 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Final
 
 from packaging.version import Version
 
 from siso_ref010 import SisoRef010API
 
-WHEELHOUSE_REQUIREMENTS = (
+_WHEELHOUSE_REQUIREMENTS: Final[tuple[str, ...]] = (
     "pydantic>=2.7,<3",
     "setuptools>=77",
     "setuptools-scm>=10,<11",
@@ -132,7 +133,7 @@ def _package_checks(*, verify_wheel: bool, verify_sdist: bool, expected_version:
                     "--only-binary=:all:",
                     "--dest",
                     str(wheelhouse),
-                    *WHEELHOUSE_REQUIREMENTS,
+                    *_WHEELHOUSE_REQUIREMENTS,
                 )
             )
             if result:

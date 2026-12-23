@@ -16,6 +16,8 @@ from statistics import median
 from time import perf_counter
 from typing import Any
 
+from ._environment import checkout_environment
+
 if sys.platform != "win32":
     import resource
 
@@ -69,8 +71,9 @@ def sample(version: int, strategy: str, trace: bool) -> dict[str, Any]:
     command.extend(("--strategy", strategy))
     if trace:
         command.append("--trace")
+    env = checkout_environment(Path(__file__).resolve().parents[2])
     started = perf_counter()
-    child = subprocess.run(command, check=True, capture_output=True, text=True)
+    child = subprocess.run(command, env=env, check=True, capture_output=True, text=True)
     result: dict[str, Any] = json.loads(child.stdout)
     result["process_elapsed_ms"] = (perf_counter() - started) * 1000
     return result

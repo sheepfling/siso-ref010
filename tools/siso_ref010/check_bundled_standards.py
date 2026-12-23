@@ -7,6 +7,7 @@ import re
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Final
 from xml.etree import ElementTree
 
 from siso_ref010 import Collection, EntityTypePrefix, SisoRef010API
@@ -18,14 +19,14 @@ from siso_ref010.projection import CatalogChild
 from siso_ref010.snapshots import read_snapshot_bytes
 from tools.siso_ref010.standard_metadata import ProvenanceArtifact, ProvenanceEntry, ProvenanceRegistry
 
-PACKAGE = Path("src/siso_ref010")
-STANDARDS = PACKAGE / "data/standards"
+_PACKAGE: Final[Path] = Path("src/siso_ref010")
+_STANDARDS: Final[Path] = _PACKAGE / "data/standards"
 
 
 def _check_checksum_manifest(entries: dict[int, ProvenanceEntry]) -> None:
     expected = {entry.file: entry.sha256 for entry in entries.values()}
     actual: dict[str, str] = {}
-    for line in (STANDARDS / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
+    for line in (_STANDARDS / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
         digest, separator, name = line.partition("  ")
         if not separator or not digest or not name or name in actual:
             raise SystemExit("SHA256SUMS.txt contains a malformed or duplicate entry")
@@ -74,7 +75,7 @@ def _check_version(version: int, entry: ProvenanceEntry) -> None:
     expected_path = "data/standards/editions.xz"
     if entry.bundle_file != expected_path:
         raise ValueError(f"v{version}: unexpected bundled path {entry.bundle_file!r}")
-    path = STANDARDS / f"v{version}.xml"
+    path = _STANDARDS / f"v{version}.xml"
     xml = path.read_bytes()
     digest = hashlib.sha256(xml).hexdigest()
     if digest != entry.sha256:
@@ -156,7 +157,7 @@ def _check_artifacts(artifacts: list[ProvenanceArtifact]) -> None:
     relative_path = Path(artifact.file)
     if relative_path.is_absolute() or ".." in relative_path.parts:
         raise SystemExit("bundled artifact path must stay inside the package")
-    path = PACKAGE / relative_path
+    path = _PACKAGE / relative_path
     data = path.read_bytes()
     if len(data) != artifact.bytes:
         raise ValueError("bundled XSD byte count disagrees with PROVENANCE.json")
@@ -173,11 +174,11 @@ def _check_artifacts(artifacts: list[ProvenanceArtifact]) -> None:
 
 def main() -> int:
     try:
-        manifest = ProvenanceRegistry.model_validate_json((STANDARDS / "PROVENANCE.json").read_bytes())
+        manifest = ProvenanceRegistry.model_validate_json((_STANDARDS / "PROVENANCE.json").read_bytes())
     except (OSError, ValueError) as error:
         raise SystemExit(f"PROVENANCE.json failed validation: {error}") from error
     historical_schemas = Path("tools/siso_ref010/standards-xsds")
-    if (STANDARDS / "SOURCES.json").exists() or (historical_schemas / "SOURCES.json").exists():
+    if (_STANDARDS / "SOURCES.json").exists() or (historical_schemas / "SOURCES.json").exists():
         raise SystemExit("SOURCES.json is obsolete; keep source evidence in PROVENANCE.json")
     _check_artifacts(manifest.artifacts)
     entries = {entry.version: entry for entry in manifest.entries}
@@ -190,7 +191,7 @@ def main() -> int:
         raise SystemExit("source verification versions do not match the bundled editions")
     _check_checksum_manifest(entries)
 
-    xml_files = tuple(STANDARDS.glob("v*.xml"))
+    xml_files = tuple(_STANDARDS.glob("v*.xml"))
     actual_versions = {
         int(match.group(1))
         for path in xml_files

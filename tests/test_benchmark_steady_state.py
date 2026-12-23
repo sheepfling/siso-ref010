@@ -3,22 +3,24 @@
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Final
 
 import pytest
 
 from siso_ref010.api import SisoRef010API
 from tools.siso_ref010 import benchmark_steady_state as benchmark
 
-STAGE_KEYS = {
-    "calls",
-    "elapsed_ms",
-    "amortized_lookup_us",
-    "process_current_rss_mib",
-    "process_peak_rss_mib",
-    "traced_retained_mib",
-    "traced_stage_peak_mib",
-}
+_STAGE_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "calls",
+        "elapsed_ms",
+        "amortized_lookup_us",
+        "process_current_rss_mib",
+        "process_peak_rss_mib",
+        "traced_retained_mib",
+        "traced_stage_peak_mib",
+    }
+)
 
 
 def test_untraced_stage_uses_one_clock_pair_and_labels_memory(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -49,7 +51,7 @@ def test_traced_stage_never_reports_latency(monkeypatch: pytest.MonkeyPatch) -> 
     measurements = benchmark.Measurements(True)
     measurements.run("first_lookup", lambda: None)
     row = measurements.stages["first_lookup"]
-    assert set(row) == STAGE_KEYS
+    assert set(row) == _STAGE_KEYS
     assert row["elapsed_ms"] is None
     assert row["amortized_lookup_us"] is None
     assert row["traced_retained_mib"] == 1
@@ -58,8 +60,8 @@ def test_traced_stage_never_reports_latency(monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_repeated_lookup_calls_public_operation_exact_count() -> None:
     codes = []
-    assert benchmark.repeat_lookup(codes.append, benchmark.DEFAULT_CODE, 8) is None
-    assert codes == [benchmark.DEFAULT_CODE] * 8
+    assert benchmark.repeat_lookup(codes.append, benchmark._DEFAULT_CODE, 8) is None
+    assert codes == [benchmark._DEFAULT_CODE] * 8
 
 
 def test_summary_does_not_mix_traced_rss_or_timings() -> None:
@@ -108,6 +110,7 @@ def test_linux_current_rss_without_sysconf_is_null(monkeypatch: pytest.MonkeyPat
 def test_sample_runs_same_script_with_target_checkout(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    monkeypatch.setenv("EXAMPLE_SECRET", "private-value")
     captured: dict[str, Any] = {}
 
     def run(command: list[str], **kwargs: object) -> SimpleNamespace:
@@ -115,11 +118,12 @@ def test_sample_runs_same_script_with_target_checkout(
         return SimpleNamespace(stdout='{"version": 20}')
 
     monkeypatch.setattr(benchmark.subprocess, "run", run)
-    assert benchmark.sample(tmp_path, 20, benchmark.DEFAULT_CODE, 50, True, True) == {"version": 20}
+    assert benchmark.sample(tmp_path, 20, benchmark._DEFAULT_CODE, 50, True, True) == {"version": 20}
     assert captured["command"][1] == str(Path(benchmark.__file__).resolve())
     assert "--warmup" in captured["command"]
     assert "--trace" in captured["command"]
     assert captured["cwd"] == tmp_path
+    assert "EXAMPLE_SECRET" not in captured["env"]
     assert captured["env"]["PYTHONPATH"].split(benchmark.os.pathsep) == [str(tmp_path / "src"), str(tmp_path)]
 
 
@@ -151,7 +155,7 @@ def test_main_output_schema_and_default_sample_count(
         "versions": [100, 109, 117],
         "iterations": 3,
         "lookups": 10000,
-        "code": benchmark.DEFAULT_CODE,
+        "code": benchmark._DEFAULT_CODE,
         "warmup": False,
     }
     assert len(calls) == 18
@@ -182,7 +186,7 @@ def test_child_result_schema_and_stage_order(
     monkeypatch.setattr(SisoRef010API, "from_source", lambda *args: FakeAPI())
     monkeypatch.setattr(benchmark, "checkout_metadata", lambda path: {"checkout": str(path)})
     monkeypatch.setattr(benchmark, "source_provenance", lambda version: {"sha256": "abc", "size": 42})
-    result = benchmark.measure_child(20, benchmark.DEFAULT_CODE, 3, warmup, False, tmp_path)
+    result = benchmark.measure_child(20, benchmark._DEFAULT_CODE, 3, warmup, False, tmp_path)
     assert set(result) == {
         "version",
         "code",
@@ -198,7 +202,7 @@ def test_child_result_schema_and_stage_order(
     if warmup:
         stages.extend(["query_warmup", "repeated_lookup_after_warmup"])
     assert list(result["stages"]) == stages
-    assert all(set(row) == STAGE_KEYS for row in result["stages"].values())
+    assert all(set(row) == _STAGE_KEYS for row in result["stages"].values())
     assert result["description"] == "Known entity"
     assert result["indexed_records"] == (42 if warmup else None)
     assert len(calls) == (7 if warmup else 4)

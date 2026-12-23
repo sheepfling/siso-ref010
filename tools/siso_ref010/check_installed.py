@@ -22,6 +22,8 @@ from zipfile import ZipFile
 from packaging.utils import parse_sdist_filename, parse_wheel_filename
 from packaging.version import Version
 
+from tools.siso_ref010._environment import consumer_environment
+
 
 def _check_distribution_files(members: tuple[str, ...], *, source_distribution: bool) -> None:
     required_suffixes = (
@@ -113,14 +115,11 @@ def main() -> None:
     else:
         parser.error("Distribution must be a .whl or .tar.gz file")
 
-    environment = os.environ.copy()
-    environment.pop("PYTHONPATH", None)
-    environment.pop("PYTHONHOME", None)
     with tempfile.TemporaryDirectory(prefix="siso-ref010-consumer-") as directory:
         root = Path(directory)
         venv.EnvBuilder(with_pip=True).create(root / "venv")
         binary = root / "venv" / ("Scripts" if os.name == "nt" else "bin")
-        environment["PATH"] = str(binary)
+        environment = consumer_environment(binary)
         python = binary / ("python.exe" if os.name == "nt" else "python")
         console = binary / ("siso-ref010.exe" if os.name == "nt" else "siso-ref010")
 

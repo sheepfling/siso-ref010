@@ -3,33 +3,36 @@
 import ast
 import re
 from pathlib import Path
+from typing import Final
 
 import siso_ref010
 
-PUBLIC_API = {
-    "__version__",
-    "BundledEdition",
-    "BundledStandards",
-    "CategoryCode",
-    "Collection",
-    "CountryCode",
-    "DomainCode",
-    "EntityFieldCode",
-    "EntityKey",
-    "EntityType",
-    "EntityTypePrefix",
-    "ExtraCode",
-    "KindCode",
-    "SisoRef010API",
-    "SisoRef010Error",
-    "SisoRef010IndexError",
-    "SisoRef010TypeError",
-    "SisoRef010ValueError",
-    "SpecificCode",
-    "SubcategoryCode",
-    "decode_key",
-    "encode_entity",
-}
+_PUBLIC_API: Final[frozenset[str]] = frozenset(
+    {
+        "__version__",
+        "BundledEdition",
+        "BundledStandards",
+        "CategoryCode",
+        "Collection",
+        "CountryCode",
+        "DomainCode",
+        "EntityFieldCode",
+        "EntityKey",
+        "EntityType",
+        "EntityTypePrefix",
+        "ExtraCode",
+        "KindCode",
+        "SisoRef010API",
+        "SisoRef010Error",
+        "SisoRef010IndexError",
+        "SisoRef010TypeError",
+        "SisoRef010ValueError",
+        "SpecificCode",
+        "SubcategoryCode",
+        "decode_key",
+        "encode_entity",
+    }
+)
 
 
 def _python_examples() -> tuple[str, ...]:
@@ -38,8 +41,8 @@ def _python_examples() -> tuple[str, ...]:
 
 
 def test_top_level_exports_are_the_supported_api() -> None:
-    assert set(siso_ref010.__all__) == PUBLIC_API
-    assert all(hasattr(siso_ref010, name) for name in PUBLIC_API)
+    assert set(siso_ref010.__all__) == _PUBLIC_API
+    assert all(hasattr(siso_ref010, name) for name in _PUBLIC_API)
     assert not hasattr(siso_ref010, "ReferenceCatalog")
     assert not hasattr(siso_ref010, "EditionDiff")
     assert not hasattr(siso_ref010, "EntityTypeXmlParser")
