@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from threading import RLock
 from typing import cast
 from weakref import WeakValueDictionary
@@ -25,6 +25,13 @@ from .models.standard import EntityTypeStandard
 from .parsing import EntityTypeXmlParser, PathInput
 from .projection import CatalogChild, CatalogData, ChildrenByPrefix, build_catalog_data
 from .sources import BUNDLED_STANDARD_SOURCE, BundledStandardSource, StandardSource
+
+__all__ = [
+    "BUNDLED_STANDARD_VERSION",
+    "BUNDLED_STANDARD_VERSIONS",
+    "ReferenceCatalog",
+]
+
 
 BUNDLED_STANDARD_VERSIONS = BUNDLED_STANDARD_SOURCE.versions
 BUNDLED_STANDARD_VERSION = max(BUNDLED_STANDARD_VERSIONS)
@@ -91,7 +98,7 @@ def _choice_rows_for(
 
 
 def _ambiguous_choice_error(
-    parents: tuple[EntityFieldCode, ...],
+    parents: Iterable[EntityFieldCode],
     value: EntityFieldCode,
     descriptions: tuple[str, ...],
 ) -> SisoRef010ValueError:
@@ -196,15 +203,21 @@ def _search_descriptions(data: CatalogData, query: str) -> dict[str, tuple[str, 
 
 
 class ReferenceCatalog:
-    """Lookup facade over immutable ``CatalogData`` with small query caches."""
+    """Look up labels and choices in an indexed edition.
+
+    A name lookup can raise SisoRef010ValueError when a code has multiple
+    source labels. Use the choice rows to inspect all candidates.
+    """
 
     def __init__(self, standard: EntityTypeStandard | None = None) -> None:
+        """Index a parsed standard or start with an empty catalog."""
         self._data = build_catalog_data(standard)
         self._children_cache: dict[tuple[EntityFieldCode, ...], dict[EntityFieldCode, str]] = {}
         self._qualified_cache: dict[EntityKey, str] = {}
 
     @classmethod
     def bundled(cls, version: int | None = None) -> ReferenceCatalog:
+        """Load the selected bundled edition, defaulting to the latest available."""
         if version is None:
             versions = BUNDLED_STANDARD_SOURCE.versions
             if not versions:
@@ -244,6 +257,7 @@ class ReferenceCatalog:
 
     @classmethod
     def from_xml(cls, path: PathInput) -> ReferenceCatalog:
+        """Read a local XML file and index its entity and enumeration records."""
         source = normalize_path(path)
         return cls(EntityTypeXmlParser.from_file(source))
 
@@ -266,22 +280,27 @@ class ReferenceCatalog:
 
     @property
     def country_count(self) -> int:
+        """Number of distinct country codes."""
         return len(self._data.countries)
 
     @property
     def kind_count(self) -> int:
+        """Number of distinct entity kinds."""
         return len(self._data.kinds)
 
     @property
     def domain_count(self) -> int:
+        """Number of distinct kind and domain pairs."""
         return len(self._data.domains)
 
     @property
     def category_count(self) -> int:
+        """Number of distinct category keys."""
         return len(self._data.categories)
 
     @property
     def subcategory_count(self) -> int:
+        """Number of distinct indexed keys below the category level."""
         return len(self._data.subcategories)
 
     def get_all_countries(self) -> dict[CountryCode, str]:
@@ -326,12 +345,14 @@ class ReferenceCatalog:
         return dict(self._data.domains)
 
     def get_all_kinds(self) -> dict[KindCode, str]:
+        """Return a copy of the catalog's kind-to-label mapping."""
         duplicate = _duplicate_descriptions(self._data.kind_rows, lambda row: row.value)
         if duplicate is not None:
             _raise_ambiguous_enumeration_name("Entity kind", *duplicate)
         return dict(self._data.kinds)
 
     def get_all_domains_of(self, kind: KindCode) -> dict[DomainCode, str]:
+        """List domain labels applicable to this kind."""
         duplicate = _duplicate_descriptions(self.get_domain_choices(kind), lambda row: row.value)
         if duplicate is not None:
             _raise_ambiguous_enumeration_name("Domain", *duplicate)
@@ -344,23 +365,31 @@ class ReferenceCatalog:
             self._children_cache[parents] = _children_for(self._data.children_by_prefix, parents)
         return dict(self._children_cache[parents])
 
-    def get_choice_rows(self, parents: tuple[EntityFieldCode, ...]) -> tuple[CatalogChild, ...]:
-        """Return hierarchy choice rows without collapsing duplicate source codes."""
-        return _choice_rows_for(self._data.children_by_prefix, parents)
+    def get_choice_rows(self, parents: Iterable[EntityFieldCode]) -> tuple[CatalogChild, ...]:
+        """List children of a kind, domain and country, retaining duplicate codes.
+
+        Include further parent fields in hierarchy order to browse deeper levels.
+        """
+        return _choice_rows_for(self._data.children_by_prefix, tuple(parents))
 
     def get_all_categories_of(self, entity: EntityType) -> dict[CategoryCode, str]:
+        """List categories for the entity's kind, domain and country."""
         return cast(dict[CategoryCode, str], self._children(entity.as_tuple()[:3]))
 
     def get_all_subcategories_of(self, entity: EntityType) -> dict[SubcategoryCode, str]:
+        """List subcategories under this entity's category."""
         return cast(dict[SubcategoryCode, str], self._children(entity.as_tuple()[:4]))
 
     def get_all_specifics_of(self, entity: EntityType) -> dict[SpecificCode, str]:
+        """List specific variants under this subcategory."""
         return cast(dict[SpecificCode, str], self._children(entity.as_tuple()[:5]))
 
     def get_all_extras_of(self, entity: EntityType) -> dict[ExtraCode, str]:
+        """List extra codes under this specific variant."""
         return cast(dict[ExtraCode, str], self._children(entity.as_tuple()[:6]))
 
     def get_country_name(self, country: CountryCode) -> str:
+        """Return the country label or an unknown label including the requested code."""
         ambiguous = self._ambiguous_country_names().get(country)
         if ambiguous is not None:
             raise SisoRef010ValueError(
@@ -371,6 +400,7 @@ class ReferenceCatalog:
         return self._data.countries.get(country) or f"Unknown country {country}"
 
     def get_kind_name(self, kind: KindCode) -> str:
+        """Return the kind label or an unknown label including the requested code."""
         duplicate = _duplicate_descriptions(
             tuple(row for row in self._data.kind_rows if row.value == kind),
             lambda row: row.value,
@@ -380,33 +410,39 @@ class ReferenceCatalog:
         return self._data.kinds.get(kind) or f"Unknown kind {kind}"
 
     def get_domain_name(self, entity: EntityType) -> str:
+        """Look up the domain for this kind or return an unknown label."""
         return self.get_all_domains_of(entity.kind).get(entity.domain) or f"Unknown domain {entity.domain}"
 
     def get_category_name(self, entity: EntityType) -> str:
+        """Look up the category under the entity's country or return an unknown label."""
         return (
             _child_description_for(self._data.children_by_prefix, entity.as_tuple()[:3], entity.category)
             or f"Unknown category {entity.category}"
         )
 
     def get_subcategory_name(self, entity: EntityType) -> str:
+        """Look up the subcategory within its category or return an unknown label."""
         return (
             _child_description_for(self._data.children_by_prefix, entity.as_tuple()[:4], entity.subcategory)
             or f"Unknown subcategory {entity.subcategory}"
         )
 
     def get_specific_name(self, entity: EntityType) -> str:
+        """Look up the specific variant or return an unknown label."""
         return (
             _child_description_for(self._data.children_by_prefix, entity.as_tuple()[:5], entity.specific)
             or f"Unknown specific {entity.specific}"
         )
 
     def get_extra_name(self, entity: EntityType) -> str:
+        """Look up the final discriminator or return an unknown label."""
         return (
             _child_description_for(self._data.children_by_prefix, entity.as_tuple()[:6], entity.extra)
             or f"Unknown extra {entity.extra}"
         )
 
     def get_description_of(self, entity: EntityType, fully_qualified: bool = False) -> str:
+        """Return the most specific label or the qualified hierarchy when requested."""
         if not fully_qualified:
             return _description_for(self._data, entity)
         key = entity.to_key(signed=False)
@@ -438,10 +474,3 @@ class ReferenceCatalog:
                 context={"entity": entity, "candidate_descriptions": labels},
             )
         return {entity: labels[0] for entity, labels in matches.items()}
-
-
-__all__ = [
-    "BUNDLED_STANDARD_VERSION",
-    "BUNDLED_STANDARD_VERSIONS",
-    "ReferenceCatalog",
-]

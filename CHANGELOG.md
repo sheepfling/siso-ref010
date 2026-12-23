@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Document public results in JSON Schema and validate model defaults.
+- Breaking change for callers that mutate exception diagnostics. Error codes and contexts are final, and the context mapping is read-only. Use `dict(exc.context)` to make a writable copy.
 - Stream completed XML tables and entity branches to reduce cold-start memory while preserving the full source model, validation, ordering, and exact XML retrieval.
 - Share immutable change-request annotations within a parse, and add reproducible cold-start benchmarks with all-edition model-parity checks.
 - Compact validated source-model field tracking and share repeated XML tag strings without sharing mutable field sets.

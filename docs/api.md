@@ -26,6 +26,15 @@ Names outside `__all__` and modules prefixed with an underscore are internal
 to that import path. Ordinary dependency imports keep their conventional names.
 Use standard library and third-party types from their own public modules.
 
+Public Pydantic models describe their fields in `model_json_schema()`. Pass
+`mode="serialization", by_alias=True` to inspect the JSON output, including
+computed fields. A nullable field can still be required.
+
+Treat `SisoRef010Error.code` and `.context` as final. The context is a
+read-only shallow copy, so nested objects can still change. If you used
+to update the mapping or pass it to a JSON encoder, use `dict(exc.context)`
+to get a writable copy.
+
 Within the `0.1.x` release line, the supported Python names, behavior, and
 documented result attributes remain compatible. Additive changes are allowed;
 an incompatible change requires a new minor version and migration notes. CLI

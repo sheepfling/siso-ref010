@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TypeAlias
@@ -27,6 +27,13 @@ from .models.standard import (
     EnumerationTableIndex,
     ReferenceEntry,
 )
+
+__all__ = [
+    "CatalogChild",
+    "CatalogData",
+    "ChildrenByPrefix",
+    "build_catalog_data",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,7 +138,7 @@ def _entry_values(entry: ReferenceEntry) -> tuple[int, ...]:
     return ()
 
 
-def _key_for_fields(fields: tuple[int, ...]) -> EntityKey:
+def _key_for_fields(fields: Sequence[int]) -> EntityKey:
     return create_key(
         kind=KindCode(fields[0]),
         domain=DomainCode(fields[1]),
@@ -143,7 +150,7 @@ def _key_for_fields(fields: tuple[int, ...]) -> EntityKey:
     )
 
 
-def _prefix_codes(values: tuple[int, ...]) -> tuple[EntityFieldCode, ...]:
+def _prefix_codes(values: Iterable[int]) -> tuple[EntityFieldCode, ...]:
     constructors = (
         KindCode,
         DomainCode,
@@ -172,9 +179,10 @@ def _child_code(parent_count: int, value: int) -> EntityFieldCode:
 
 def _walk_entry(
     entry: ReferenceEntry,
-    parents: tuple[int, ...],
+    parents: Iterable[int],
     enumerations_by_uid: EnumerationTableIndex,
 ) -> Iterator[_CatalogRow]:
+    parents = tuple(parents)
     if entry.tag == "subcategory_xref":
         tables = referenced_tables(entry.source.get("xref"), enumerations_by_uid)
         for table in tables:
@@ -299,7 +307,7 @@ def _build_hierarchy_indexes(
 
 
 def _freeze_children(
-    children_by_prefix: Mapping[tuple[EntityFieldCode, ...], list[CatalogChild]],
+    children_by_prefix: Mapping[tuple[EntityFieldCode, ...], Iterable[CatalogChild]],
 ) -> ChildrenByPrefix:
     return MappingProxyType({parents: tuple(children) for parents, children in children_by_prefix.items()})
 
@@ -355,11 +363,3 @@ def build_catalog_data(standard: EntityTypeStandard | None) -> CatalogData:
         ambiguous_subcategories=MappingProxyType(ambiguous_subcategories),
         children_by_prefix=_freeze_children(children_by_prefix),
     )
-
-
-__all__ = [
-    "CatalogChild",
-    "CatalogData",
-    "ChildrenByPrefix",
-    "build_catalog_data",
-]

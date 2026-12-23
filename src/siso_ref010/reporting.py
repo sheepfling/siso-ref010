@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from collections.abc import Iterable, Sequence
 
 from .inspection import (
     EditionExampleKind,
@@ -14,6 +15,13 @@ from .inspection import (
     EnumerationTableInfo,
     EnumerationValueResolution,
 )
+
+__all__ = [
+    "render_json",
+    "render_json_envelope",
+    "render_markdown",
+    "render_terminal",
+]
 
 
 def _md(value: object) -> str:
@@ -35,7 +43,7 @@ def _edition_label(title: str, edition_number: int | None = None) -> str:
     return f"Edition {suffix[1]}" if len(suffix) == 2 and suffix[1].isdigit() else title
 
 
-def _table(headers: tuple[str, ...], rows: list[tuple[object, ...]]) -> list[str]:
+def _table(headers: Sequence[str], rows: Iterable[Iterable[object]]) -> list[str]:
     lines = ["| " + " | ".join(headers) + " |", "| " + " | ".join("---" for _ in headers) + " |"]
     lines.extend("| " + " | ".join(_md(value) for value in row) + " |" for row in rows)
     return lines
@@ -424,11 +432,3 @@ def render_json_envelope(
         ensure_ascii=False,
         indent=indent,
     )
-
-
-__all__ = [
-    "render_json",
-    "render_json_envelope",
-    "render_markdown",
-    "render_terminal",
-]

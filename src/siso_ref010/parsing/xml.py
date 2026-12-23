@@ -250,6 +250,7 @@ class EntityTypeXmlParser:
 
     @classmethod
     def from_string(cls, xml_string: str) -> EntityTypeStandard:
+        """Parse XML text, rejecting DTD and entity declarations with ParseError."""
         if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", xml_string, re.IGNORECASE):
             raise ParseError(
                 "DTD and entity declarations are not supported",
@@ -316,6 +317,7 @@ class EntityTypeXmlParser:
 
     @classmethod
     def from_file(cls, path: PathInput) -> EntityTypeStandard:
+        """Read UTF-8 XML from disk and retain the digest of the original bytes."""
         source = normalize_path(path)
         return cls.from_bytes(source.read_bytes())
 

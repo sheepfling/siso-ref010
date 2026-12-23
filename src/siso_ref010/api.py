@@ -11,7 +11,7 @@ from collections.abc import Iterable, Iterator
 from datetime import date as Date
 from enum import StrEnum
 from types import MappingProxyType
-from typing import ClassVar, Final, cast
+from typing import Annotated, ClassVar, Final, cast
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
@@ -42,43 +42,77 @@ from .query_backend import (
 from .snapshots import available_snapshot_editions
 from .sources import BUNDLED_STANDARD_SOURCE, BundledStandardSource, StandardSource
 
+__all__ = [
+    "BundledEdition",
+    "BundledStandards",
+    "CatalogCounts",
+    "CatalogInfo",
+    "Choice",
+    "Choices",
+    "Collection",
+    "EntityDescription",
+    "EntityEncoding",
+    "EntityExplanation",
+    "EntityQueryBackend",
+    "EntityQueryPage",
+    "EntityQueryRequest",
+    "EntityQueryResults",
+    "EntityQueryWarmup",
+    "EnumerationNameResolution",
+    "EnumerationNameStatus",
+    "MappingEntityQueryBackend",
+    "SearchHit",
+    "SearchResults",
+    "SisoRef010API",
+    "decode_key",
+    "encode_entity",
+]
+
 
 class _ResultModel(BaseModel):
     """Immutable API result with Pydantic-backed JSON serialization."""
 
-    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid", validate_default=True)
 
 
 class EntityEncoding(_ResultModel):
     """An entity's exact wire/key representation. JSON keys are decimal strings."""
 
-    entity: EntityType
+    entity: Annotated[
+        EntityType, Field(description="Complete entity code used to compute the wire representation.")
+    ]
 
     @property
     def key(self) -> int:
+        """Packed 64-bit key interpreted as a signed integer."""
         return self.entity.to_key()
 
     @property
     def unsigned_key(self) -> int:
+        """Packed 64-bit key interpreted as an unsigned integer."""
         return self.entity.to_key(signed=False)
 
     @property
     def wire_bytes(self) -> bytes:
+        """Eight bytes in DIS network byte order."""
         return self.entity.to_bytes()
 
     @computed_field(alias="key")
     @property
     def key_decimal(self) -> str:
+        """Signed decimal text for JSON clients with limited integer precision."""
         return str(self.key)
 
     @computed_field(alias="unsigned_key")
     @property
     def unsigned_key_decimal(self) -> str:
+        """Unsigned decimal text preserving all 64 bits in JSON."""
         return str(self.unsigned_key)
 
     @computed_field(alias="wire_hex")
     @property
     def wire_hex_value(self) -> str:
+        """Lowercase hexadecimal wire bytes without a prefix."""
         return self.wire_bytes.hex()
 
 
@@ -105,77 +139,104 @@ def decode_key(key: int | str) -> EntityEncoding:
 
 
 class EntityDescription(EntityEncoding):
-    description: str
-    qualified_description: str
-    country_name: str
-    kind_name: str
-    domain_name: str
+    """Wire encoding and catalog labels for a complete entity."""
+
+    description: Annotated[str, Field(description="Most specific available catalog label for this entity.")]
+    qualified_description: Annotated[str, Field(description="Catalog labels joined in hierarchy order.")]
+    country_name: Annotated[
+        str, Field(description="Country label for the requested code, with a fallback for unknown codes.")
+    ]
+    kind_name: Annotated[str, Field(description="Entity kind label, with a fallback for unknown codes.")]
+    domain_name: Annotated[str, Field(description="Domain label in the context of the selected kind.")]
 
 
 class SearchHit(_ResultModel):
-    entity: EntityType
-    description: str | None
-    candidate_descriptions: tuple[str, ...] = ()
+    """A matching entity with competing labels preserved for ambiguous keys."""
+
+    entity: Annotated[EntityType, Field(description="Matching path padded to seven fields with zeros.")]
+    description: Annotated[str | None, Field(description="Unique matching label, absent for ambiguous keys.")]
+    candidate_descriptions: Annotated[
+        tuple[str, ...], Field(description="All competing labels when a packed key identifies multiple rows.")
+    ] = ()
 
     @computed_field
     @property
     def ambiguous(self) -> bool:
+        """Whether more than one candidate label shares the packed key."""
         return len(self.candidate_descriptions) > 1
 
 
 class SearchResults(_ResultModel):
-    query: str
-    total: int
-    hits: tuple[SearchHit, ...]
-    limit: int | None
+    """Catalog matches and their total before limiting the result."""
+
+    query: Annotated[str, Field(description="Search text used to select matching records.")]
+    total: Annotated[int, Field(description="Number of matches before pagination or limiting.")]
+    hits: Annotated[tuple[SearchHit, ...], Field(description="Matching records included in this response.")]
+    limit: Annotated[
+        int | None, Field(description="Maximum records requested, or null for an unbounded result.")
+    ]
 
     @computed_field
     @property
     def returned(self) -> int:
+        """Number of matching entities included in this response."""
         return len(self.hits)
 
     @computed_field
     @property
     def truncated(self) -> bool:
+        """Whether more matching entities remain after this result."""
         return len(self.hits) < self.total
 
 
 class EntityQueryResults(_ResultModel):
     """A page of source entity records matching structured field filters."""
 
-    title: str
-    date: str
-    entity_kind: int | None
-    domain: int | None
-    country: int | None
-    category: int | None
-    subcategory: int | None
-    specific: int | None
-    extra: int | None
-    text: str | None
-    total: int
-    values: tuple[EditionValue, ...]
-    limit: int | None
-    offset: int
+    title: Annotated[str, Field(description="Edition title declared by the source.")]
+    date: Annotated[str, Field(description="Publication date declared by the source.")]
+    entity_kind: Annotated[
+        int | None, Field(description="Entity kind selected by the query, or null for all kinds.")
+    ]
+    domain: Annotated[int | None, Field(description="Filter on the domain code, or null for any value.")]
+    country: Annotated[int | None, Field(description="Filter on the country code, or null for any value.")]
+    category: Annotated[int | None, Field(description="Filter on the category code, or null for any value.")]
+    subcategory: Annotated[
+        int | None, Field(description="Filter on the subcategory code, or null for any value.")
+    ]
+    specific: Annotated[int | None, Field(description="Filter on the specific code, or null for any value.")]
+    extra: Annotated[int | None, Field(description="Filter on the extra code, or null for any value.")]
+    text: Annotated[str | None, Field(description="Text filter applied alongside numeric entity fields.")]
+    total: Annotated[int, Field(description="Number of matches before pagination or limiting.")]
+    values: Annotated[
+        tuple[EditionValue, ...], Field(description="Matching source records included in this response.")
+    ]
+    limit: Annotated[
+        int | None, Field(description="Maximum records requested, or null for an unbounded result.")
+    ]
+    offset: Annotated[int, Field(description="Number of matching records skipped before this page.")]
 
     @computed_field
     @property
     def returned(self) -> int:
+        """Number of matching entity records included in this response."""
         return len(self.values)
 
     @computed_field
     @property
     def truncated(self) -> bool:
+        """Whether more matching entity records remain after this result."""
         return self.offset + len(self.values) < self.total
 
 
 class EntityQueryWarmup(_ResultModel):
     """Summary of a structured-query backend warmup for one edition."""
 
-    title: str
-    date: str
-    backend: str
-    indexed_records: int | None
+    title: Annotated[str, Field(description="Edition title declared by the source.")]
+    date: Annotated[str, Field(description="Publication date declared by the source.")]
+    backend: Annotated[str, Field(description="Implementation selected for structured entity queries.")]
+    indexed_records: Annotated[
+        int | None, Field(description="Number of records indexed, if reported by the backend.")
+    ]
 
 
 class EnumerationNameStatus(StrEnum):
@@ -192,10 +253,15 @@ class EnumerationNameStatus(StrEnum):
 class EnumerationNameResolution(_ResultModel):
     """Range-aware value results grouped by UID for an exact table name."""
 
-    name: str
-    value: int
-    status: EnumerationNameStatus
-    matches: tuple[EnumerationValueResolution, ...]
+    name: Annotated[str, Field(description="Exact table name requested by the caller.")]
+    value: Annotated[int, Field(description="Numeric value to resolve in tables with this name.")]
+    status: Annotated[
+        EnumerationNameStatus, Field(description="Outcome across all tables sharing the requested name.")
+    ]
+    matches: Annotated[
+        tuple[EnumerationValueResolution, ...],
+        Field(description="Resolution results grouped by matching table UID."),
+    ]
 
     @property
     def match(self) -> EditionValue | None:
@@ -208,6 +274,8 @@ class EnumerationNameResolution(_ResultModel):
 
 
 class Collection(StrEnum):
+    """Entity lookup collections exposed by the API and command line."""
+
     COUNTRIES = "countries"
     KINDS = "kinds"
     DOMAINS = "domains"
@@ -236,50 +304,73 @@ _PARENT_COUNTS: Final = MappingProxyType(
 
 
 class Choice(_ResultModel):
-    value: EntityFieldCode
-    description: str
-    ambiguous: bool = False
+    """One selectable code and label, including possible ambiguity."""
+
+    value: Annotated[EntityFieldCode, Field(description="Code to supply when selecting this option.")]
+    description: Annotated[str, Field(description="Source label shown for this option.")]
+    ambiguous: Annotated[
+        bool, Field(description="Whether this code has competing rows under the same parents.")
+    ] = False
 
 
 class CatalogCounts(_ResultModel):
-    countries: int
-    kinds: int
-    domains: int
-    categories: int
-    subcategories: int
+    """Sizes of the code and hierarchy indexes for one catalog."""
+
+    countries: Annotated[int, Field(description="Distinct country codes in the lookup index.")]
+    kinds: Annotated[int, Field(description="Distinct entity kind codes in the lookup index.")]
+    domains: Annotated[int, Field(description="Distinct kind and domain pairs in the lookup index.")]
+    categories: Annotated[int, Field(description="Number of indexed category keys.")]
+    subcategories: Annotated[int, Field(description="Number of indexed keys below the category level.")]
 
 
 class Choices(_ResultModel):
-    collection: Collection
-    parents: tuple[EntityFieldCode, ...]
-    items: tuple[Choice, ...] = Field(serialization_alias="choices")
+    """Options at a hierarchy level for the supplied parent fields."""
+
+    collection: Annotated[Collection, Field(description="Hierarchy level from which the choices were drawn.")]
+    parents: Annotated[
+        tuple[EntityFieldCode, ...],
+        Field(description="Ordered entity fields that constrain the available choices."),
+    ]
+    items: Annotated[
+        tuple[Choice, ...],
+        Field(
+            serialization_alias="choices",
+            description="Selectable values and their labels under these parents.",
+        ),
+    ]
 
 
 class CatalogInfo(_ResultModel):
     """Package and selected-edition details; source terms remain in the XML."""
 
-    version: str
-    data_source: str
-    data_version: str | None
-    data_date: str | None
-    counts: CatalogCounts
+    version: Annotated[str, Field(description="Installed toolkit version.")]
+    data_source: Annotated[str, Field(description="Origin of the selected catalog.")]
+    data_version: Annotated[str | None, Field(description="Title of the selected standard, when available.")]
+    data_date: Annotated[
+        str | None, Field(description="Publication date of the selected standard, when known.")
+    ]
+    counts: Annotated[CatalogCounts, Field(description="Sizes of the lookup indexes for this catalog.")]
 
 
 class BundledStandards(_ResultModel):
     """Discoverable list of bundled standards and the default selection."""
 
-    default_version: int
-    versions: tuple[int, ...]
+    default_version: Annotated[int, Field(description="Edition selected when the caller omits the version.")]
+    versions: Annotated[
+        tuple[int, ...], Field(description="Edition numbers available from the bundled source.")
+    ]
 
 
 class BundledEdition(_ResultModel):
     """Lightweight source metadata for one indexed bundled edition."""
 
-    version: int
-    title: str
-    date: Date
-    source_sha256: str
-    source_byte_length: int
+    version: Annotated[int, Field(description="Bundled edition number.")]
+    title: Annotated[str, Field(description="Edition title declared by the source.")]
+    date: Annotated[Date, Field(description="Publication date declared by the source.")]
+    source_sha256: Annotated[
+        str, Field(description="SHA-256 digest of the original XML bytes, when available.")
+    ]
+    source_byte_length: Annotated[int, Field(description="Length of the original XML in bytes.")]
 
 
 def _validated_prefix(value: object) -> EntityTypePrefix | None:
@@ -307,6 +398,12 @@ class SisoRef010API:
         *,
         query_backend: EntityQueryBackend | None = None,
     ) -> None:
+        """Select the source and execution backend for lookups.
+
+        Args:
+            catalog: Preloaded index. Defaults to the latest bundled edition.
+            query_backend: Structured query implementation. Defaults to an in-memory index.
+        """
         default_version = max(BUNDLED_STANDARD_SOURCE.versions) if catalog is None else None
         self._catalog = catalog if catalog is not None else ReferenceCatalog.bundled(default_version)
         self._source = "bundled" if catalog is None else "supplied"
@@ -366,6 +463,7 @@ class SisoRef010API:
         *,
         query_backend: EntityQueryBackend | None = None,
     ) -> SisoRef010API:
+        """Build a catalog from a local XML file and optionally supply a query backend."""
         source = normalize_path(path)
         result = cls(ReferenceCatalog.from_xml(source), query_backend=query_backend)
         result._source = str(source)
@@ -469,6 +567,7 @@ class SisoRef010API:
         return self._inspector
 
     def describe(self, entity: EntityType | str) -> EntityDescription:
+        """Look up the labels and encoding of a complete seven-field entity."""
         item = encode_entity(entity).entity
         return EntityDescription(
             entity=item,
@@ -754,6 +853,7 @@ class SisoRef010API:
         )
 
     def info(self) -> CatalogInfo:
+        """Report the toolkit version, selected source and lookup index sizes."""
         catalog = self._catalog
         standard = catalog.standard
         return CatalogInfo(
@@ -769,30 +869,3 @@ class SisoRef010API:
                 subcategories=catalog.subcategory_count,
             ),
         )
-
-
-__all__ = [
-    "SisoRef010API",
-    "EntityEncoding",
-    "EntityDescription",
-    "SearchHit",
-    "SearchResults",
-    "EntityQueryResults",
-    "EntityQueryWarmup",
-    "EntityQueryBackend",
-    "EntityQueryPage",
-    "EntityQueryRequest",
-    "MappingEntityQueryBackend",
-    "Collection",
-    "Choice",
-    "Choices",
-    "encode_entity",
-    "decode_key",
-    "CatalogInfo",
-    "CatalogCounts",
-    "BundledEdition",
-    "BundledStandards",
-    "EnumerationNameResolution",
-    "EnumerationNameStatus",
-    "EntityExplanation",
-]

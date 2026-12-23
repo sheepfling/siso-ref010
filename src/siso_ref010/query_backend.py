@@ -15,6 +15,14 @@ from .inspection import (
 )
 from .models.standard import EntityTypeStandard
 
+__all__ = [
+    "EntityFieldFilters",
+    "EntityQueryBackend",
+    "EntityQueryPage",
+    "EntityQueryRequest",
+    "MappingEntityQueryBackend",
+]
+
 
 class EntityFieldFilters(NamedTuple):
     """Optional entity-code filters in DIS hierarchy order."""
@@ -44,6 +52,7 @@ class EntityQueryRequest(NamedTuple):
 
     @property
     def fields(self) -> EntityFieldFilters:
+        """Numeric filters in hierarchy order, independent of text and pagination."""
         return EntityFieldFilters(
             entity_kind=self.entity_kind,
             domain=self.domain,
@@ -79,6 +88,7 @@ class MappingEntityQueryBackend:
     """In-memory backend using inverted code-field indexes and source-order IDs."""
 
     def __init__(self) -> None:
+        """Start with an empty index that can be warmed before the first query."""
         self._standard: EntityTypeStandard | None = None
         self._values: tuple[EditionValue, ...] = ()
         self._field_postings: tuple[Mapping[int, frozenset[int]], ...] = ()
@@ -194,6 +204,7 @@ class MappingEntityQueryBackend:
         return EntityQueryPage(total=total, values=tuple(page_values))
 
     def query(self, inspector: EditionInspector, request: EntityQueryRequest) -> EntityQueryPage:
+        """Filter one edition and return a page in source order with its full match count."""
         if self._standard is not inspector.standard:
             cached = self._last_query
             if cached is not None and cached[0] is inspector.standard and cached[1] == request:
@@ -229,12 +240,3 @@ class MappingEntityQueryBackend:
                 page_values.append(self._values[record_id])
             total += 1
         return EntityQueryPage(total=total, values=tuple(page_values))
-
-
-__all__ = [
-    "EntityFieldFilters",
-    "EntityQueryBackend",
-    "EntityQueryPage",
-    "EntityQueryRequest",
-    "MappingEntityQueryBackend",
-]
