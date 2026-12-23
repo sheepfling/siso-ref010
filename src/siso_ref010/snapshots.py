@@ -24,7 +24,7 @@ __all__ = [
 _DATA_DIR: Final[str] = "data/standards"
 _INDEX_FILE: Final[str] = "index.json"
 _PACK_FILE: Final[str] = "editions.xz"
-_DIGEST_PATTERN: Final = r"^[0-9a-f]{64}$"
+_DIGEST_PATTERN: Final[str] = r"^[0-9a-f]{64}$"
 
 
 class SnapshotEdition(BaseModel):

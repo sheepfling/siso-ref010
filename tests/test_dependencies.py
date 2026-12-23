@@ -67,7 +67,7 @@ def test_module_constants_have_final_bindings() -> None:
                 location = f"{path.relative_to(root)}:{node.lineno} {target.id}"
                 assert isinstance(node, ast.AnnAssign), location
                 annotation = node.annotation
-                if isinstance(annotation, ast.Subscript):
-                    annotation = annotation.value
-                assert ast.unparse(annotation) == "Final", location
+                # Bare Final cannot be resolved from deferred annotations on Python 3.11.
+                assert isinstance(annotation, ast.Subscript), location
+                assert ast.unparse(annotation.value) == "Final", location
                 assert not isinstance(node.value, (ast.List, ast.Set, ast.Dict)), location
