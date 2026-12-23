@@ -3,14 +3,29 @@
 `SisoRef010API` is the main entry point. It returns frozen Pydantic models and
 does not print or exit the process.
 
-Top-level imports include `SisoRef010API`, `BundledEdition`, `BundledStandards`,
-`EntityInput`, `EntityType`, `EntityTypePrefix`, `EntityDescription`,
-`EntityLookupError`, `EntityResolution`, `ResolutionStatus`, `SearchHit`,
-`Collection`, the field-code `NewType`s, the key conversion
-functions, and the `SisoRef010Error` exception family. They are listed in
-`siso_ref010.__all__`. Import parser, catalog, inspection, comparison, and
-reporting details from their corresponding modules; those specialized contracts
-are outside the top-level compatibility promise.
+Each public module lists its supported imports in `__all__`. Start with
+`siso_ref010` for lookups and import specialized types from the relevant
+module. A type used by several modules needs only one supported public path.
+
+| What you need to annotate | Supported import |
+| --- | --- |
+| Lookup inputs and batch errors | `from siso_ref010 import EntityInput, EntityLookupError` |
+| Files accepted by the XML loaders | `from siso_ref010.parsing import PathInput` |
+| A source you implement | `from siso_ref010.sources import StandardSource` |
+| A query backend you implement | `from siso_ref010.query_backend import EntityQueryBackend` |
+| A returned description | `from siso_ref010.api import EntityDescription` |
+| A resolution and its status | `from siso_ref010.inspection import EntityResolution, ResolutionStatus` |
+| A comparison filter | `from siso_ref010.comparison import ComparisonScope` |
+
+Public parameter types, return types, attributes, aliases and their supported
+import paths are part of the compatibility contract. Incompatible changes to
+them are breaking changes. A public re-export remains supported even if the
+implementation lives in a private module. For example, import the CLI entry
+point with `from siso_ref010.cli import main`.
+
+Names outside `__all__` and modules prefixed with an underscore are internal
+to that import path. Ordinary dependency imports keep their conventional names.
+Use standard library and third-party types from their own public modules.
 
 Within the `0.1.x` release line, the supported Python names, behavior, and
 documented result attributes remain compatible. Additive changes are allowed;

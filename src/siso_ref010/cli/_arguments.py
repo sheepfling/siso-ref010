@@ -9,7 +9,7 @@ from typing import NoReturn
 from .._version import __version__
 from ..api import Collection
 from ..inspection import EditionValueKind
-from .output import write_json_error
+from ._output import write_json_error
 
 
 class _ArgumentParser(argparse.ArgumentParser):

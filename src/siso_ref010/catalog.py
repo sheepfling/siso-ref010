@@ -8,7 +8,7 @@ from threading import RLock
 from typing import TypeVar, cast
 from weakref import WeakValueDictionary
 
-from ._paths import PathInput, normalize_path
+from ._paths import normalize_path
 from .errors import SisoRef010ValueError
 from .models._fields import NAMES
 from .models.codes import (
@@ -24,7 +24,7 @@ from .models.codes import (
 )
 from .models.entity import EntityType, create_key
 from .models.standard import EntityTypeStandard
-from .parsing.xml import EntityTypeXmlParser
+from .parsing import EntityTypeXmlParser, PathInput
 from .projection import CatalogChild, CatalogData, ChildrenByPrefix, build_catalog_data
 from .sources import BUNDLED_STANDARD_SOURCE, BundledStandardSource, StandardSource
 
@@ -466,3 +466,10 @@ class ReferenceCatalog:
                 context={"entity": entity, "candidate_descriptions": labels},
             )
         return {entity: labels[0] for entity, labels in matches.items()}
+
+
+__all__ = [
+    "BUNDLED_STANDARD_VERSION",
+    "BUNDLED_STANDARD_VERSIONS",
+    "ReferenceCatalog",
+]

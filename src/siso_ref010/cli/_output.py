@@ -13,7 +13,6 @@ from ..errors import SisoRef010Error
 from ..inspection import EditionReport
 from ..reporting import render_json_envelope
 from ._schema import JSON_SCHEMA_VERSION
-from ._schema import error_type as error_type
 
 
 class CliErrorPayload(TypedDict):

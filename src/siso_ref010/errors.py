@@ -8,6 +8,9 @@ from collections.abc import Mapping
 class SisoRef010Error(Exception):
     """Base class for package-defined errors; also catchable by built-in error type."""
 
+    code: str
+    context: dict[str, object]
+
     def __init__(
         self,
         message: str,
@@ -30,3 +33,11 @@ class SisoRef010TypeError(SisoRef010Error, TypeError):
 
 class SisoRef010IndexError(SisoRef010Error, IndexError):
     """Unavailable result index with machine-readable context."""
+
+
+__all__ = [
+    "SisoRef010Error",
+    "SisoRef010IndexError",
+    "SisoRef010TypeError",
+    "SisoRef010ValueError",
+]

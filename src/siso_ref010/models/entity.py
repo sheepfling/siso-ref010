@@ -10,15 +10,12 @@ import struct
 from collections.abc import Mapping
 from enum import IntEnum
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, Final, NoReturn, Self, cast
+from typing import TYPE_CHECKING, Annotated, ClassVar, Final, NoReturn, Self, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from ..errors import SisoRef010TypeError, SisoRef010ValueError
-from ._fields import LIMITS as _LIMITS
-from ._fields import NAMES as _NAMES
-from ._fields import SHIFTS as _SHIFTS
-from ._fields import decimal_fields
+from ._fields import LIMITS, NAMES, SHIFTS, decimal_fields
 from .codes import (
     CategoryCode,
     CountryCode,
@@ -82,7 +79,7 @@ _ENTITY_DOMAIN_DESCRIPTIONS: Final = MappingProxyType(
     dict(zip(EntityDomain, ("Other", "Land", "Air", "Surface", "Subsurface", "Space"), strict=True))
 )
 
-_FIELD_LIMITS: Final[Mapping[str, int]] = MappingProxyType(dict(zip(_NAMES, _LIMITS, strict=True)))
+_FIELD_LIMITS: Final[Mapping[str, int]] = MappingProxyType(dict(zip(NAMES, LIMITS, strict=True)))
 _UINT64_MAX: Final = (1 << 64) - 1
 
 
@@ -166,10 +163,10 @@ def create_key(
 def _pack_key(values: tuple[int, ...], *, signed: bool = True) -> EntityKey:
     key = 0
     for name, value, shift, limit in zip(
-        _NAMES,
+        NAMES,
         values,
-        _SHIFTS,
-        _LIMITS,
+        SHIFTS,
+        LIMITS,
         strict=True,
     ):
         if not _is_integer(value):
@@ -191,15 +188,15 @@ def _pack_key(values: tuple[int, ...], *, signed: bool = True) -> EntityKey:
 class EntityType(BaseModel):
     """Frozen Pydantic model for the seven bounded DIS Entity Type fields."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid", strict=True)
 
-    kind: Annotated[KindCode, Field(ge=0, le=_LIMITS[0])]
-    domain: Annotated[DomainCode, Field(ge=0, le=_LIMITS[1])]
-    country: Annotated[CountryCode, Field(ge=0, le=_LIMITS[2])]
-    category: Annotated[CategoryCode, Field(ge=0, le=_LIMITS[3])]
-    subcategory: Annotated[SubcategoryCode, Field(ge=0, le=_LIMITS[4])]
-    specific: Annotated[SpecificCode, Field(ge=0, le=_LIMITS[5])]
-    extra: Annotated[ExtraCode, Field(ge=0, le=_LIMITS[6])]
+    kind: Annotated[KindCode, Field(ge=0, le=LIMITS[0])]
+    domain: Annotated[DomainCode, Field(ge=0, le=LIMITS[1])]
+    country: Annotated[CountryCode, Field(ge=0, le=LIMITS[2])]
+    category: Annotated[CategoryCode, Field(ge=0, le=LIMITS[3])]
+    subcategory: Annotated[SubcategoryCode, Field(ge=0, le=LIMITS[4])]
+    specific: Annotated[SpecificCode, Field(ge=0, le=LIMITS[5])]
+    extra: Annotated[ExtraCode, Field(ge=0, le=LIMITS[6])]
 
     # Expose the seven positional-or-keyword fields to IDEs. At runtime keep
     # Pydantic's validation errors for omitted, extra and duplicate arguments.
@@ -219,10 +216,10 @@ class EntityType(BaseModel):
 
         def __init__(self, *args: object, **data: object) -> None:
             """Keep the established positional constructor and validate fields with Pydantic."""
-            if len(args) > len(_NAMES):
-                raise TypeError(f"EntityType takes at most {len(_NAMES)} positional arguments")
+            if len(args) > len(NAMES):
+                raise TypeError(f"EntityType takes at most {len(NAMES)} positional arguments")
             values = dict(data)
-            for name, value in zip(_NAMES, args, strict=False):
+            for name, value in zip(NAMES, args, strict=False):
                 if name in values:
                     raise TypeError(f"EntityType got multiple values for field {name!r}")
                 values[name] = value
@@ -280,7 +277,7 @@ class EntityType(BaseModel):
                 code="key_out_of_range",
                 context={"value": key, "minimum": -(1 << 63), "maximum": _UINT64_MAX},
             )
-        return cls(*((key >> shift) & limit for shift, limit in zip(_SHIFTS, _LIMITS, strict=True)))
+        return cls(*((key >> shift) & limit for shift, limit in zip(SHIFTS, LIMITS, strict=True)))
 
     @classmethod
     def from_bytes(cls, value: bytes | bytearray | memoryview) -> EntityType:
@@ -306,15 +303,15 @@ class EntityType(BaseModel):
 class EntityTypePrefix(BaseModel):
     """A validated, contiguous prefix of the seven DIS entity fields."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid", strict=True)
 
-    kind: Annotated[KindCode | None, Field(ge=0, le=_LIMITS[0])] = None
-    domain: Annotated[DomainCode | None, Field(ge=0, le=_LIMITS[1])] = None
-    country: Annotated[CountryCode | None, Field(ge=0, le=_LIMITS[2])] = None
-    category: Annotated[CategoryCode | None, Field(ge=0, le=_LIMITS[3])] = None
-    subcategory: Annotated[SubcategoryCode | None, Field(ge=0, le=_LIMITS[4])] = None
-    specific: Annotated[SpecificCode | None, Field(ge=0, le=_LIMITS[5])] = None
-    extra: Annotated[ExtraCode | None, Field(ge=0, le=_LIMITS[6])] = None
+    kind: Annotated[KindCode | None, Field(ge=0, le=LIMITS[0])] = None
+    domain: Annotated[DomainCode | None, Field(ge=0, le=LIMITS[1])] = None
+    country: Annotated[CountryCode | None, Field(ge=0, le=LIMITS[2])] = None
+    category: Annotated[CategoryCode | None, Field(ge=0, le=LIMITS[3])] = None
+    subcategory: Annotated[SubcategoryCode | None, Field(ge=0, le=LIMITS[4])] = None
+    specific: Annotated[SpecificCode | None, Field(ge=0, le=LIMITS[5])] = None
+    extra: Annotated[ExtraCode | None, Field(ge=0, le=LIMITS[6])] = None
 
     if TYPE_CHECKING:
 
@@ -381,11 +378,11 @@ class EntityTypePrefix(BaseModel):
     @classmethod
     def from_values(cls, values: tuple[int, ...]) -> Self:
         """Build a prefix from an ordered CLI or wire-field sequence."""
-        if len(values) > len(_NAMES):
+        if len(values) > len(NAMES):
             raise SisoRef010ValueError(
-                f"an entity prefix can contain at most {len(_NAMES)} fields",
+                f"an entity prefix can contain at most {len(NAMES)} fields",
                 code="invalid_prefix_length",
-                context={"received": len(values), "maximum": len(_NAMES)},
+                context={"received": len(values), "maximum": len(NAMES)},
             )
         # Optional model fields represent omissions. A supplied tuple slot cannot be omitted.
         if None in cast(tuple[object, ...], values):
@@ -394,7 +391,7 @@ class EntityTypePrefix(BaseModel):
                 code="invalid_field_type",
                 context={"index": values.index(None), "value": None},
             )
-        return cls(**dict(zip(_NAMES, values, strict=False)))
+        return cls(**dict(zip(NAMES, values, strict=False)))
 
 
 def _raise_entity_validation_error(error: ValidationError) -> NoReturn:
@@ -416,3 +413,18 @@ def _raise_entity_validation_error(error: ValidationError) -> NoReturn:
             context={"field": field, "value": value, "minimum": 0, "maximum": maximum},
         ) from error
     raise error
+
+
+__all__ = [
+    "EntityDomain",
+    "EntityKind",
+    "EntityType",
+    "EntityTypePrefix",
+    "create_entity_domain_from_number",
+    "create_entity_domain_from_string",
+    "create_entity_kind_from_number",
+    "create_entity_kind_from_string",
+    "create_key",
+    "get_entity_domain_description",
+    "get_entity_kind_description",
+]

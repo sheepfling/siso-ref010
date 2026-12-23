@@ -4,7 +4,7 @@ from typing import cast
 
 import pytest
 
-import siso_ref010.cli.app as cli
+import siso_ref010.cli._app as cli
 from siso_ref010 import EntityTypePrefix, SisoRef010API
 from siso_ref010.catalog import ReferenceCatalog
 from siso_ref010.cli import main

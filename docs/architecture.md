@@ -47,8 +47,8 @@ flowchart LR
 - `comparison.py` builds histories and identity-aware pairwise differences by
   reading editions through the versioned source interface.
 - `cli/` is a one-way adapter over the Python API. The public package does not
-  import it. `arguments.py` builds the command parser, `app.py` dispatches and
-  handles process exits, `text.py` presents human output, and `output.py`
+  import it. `_arguments.py` builds the command parser, `_app.py` dispatches and
+  handles process exits, `_text.py` presents human output, and `_output.py`
   serializes JSON results and errors. The current `argparse` frontend has no
   extra runtime dependencies; a Typer/Rich frontend can replace these adapters
   without changing the API result models.

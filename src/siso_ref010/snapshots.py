@@ -7,7 +7,7 @@ from datetime import date as Date
 from functools import lru_cache
 from hashlib import sha256
 from importlib.resources import files
-from typing import Final, Literal
+from typing import ClassVar, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -21,7 +21,7 @@ _DIGEST_PATTERN: Final = r"^[0-9a-f]{64}$"
 class SnapshotEdition(BaseModel):
     """Validated offset and source identity for one edition in the XZ pack."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid", strict=True)
 
     version: int = Field(gt=0)
     date: Date
@@ -35,7 +35,7 @@ class SnapshotEdition(BaseModel):
 class SnapshotIndex(BaseModel):
     """Validated manifest for the compressed edition stream."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid", strict=True)
 
     format: Literal["siso-ref010-snapshot-pack-1"]
     latest_version: int = Field(gt=0)
@@ -135,3 +135,13 @@ def read_snapshot_bytes(version: int) -> bytes:
     if len(payload) != edition.size or sha256(payload).hexdigest() != edition.sha256:
         raise SnapshotIntegrityError(f"SISO-REF-010 v{version} checksum mismatch")
     return payload
+
+
+__all__ = [
+    "SnapshotEdition",
+    "SnapshotIndex",
+    "SnapshotIntegrityError",
+    "available_snapshot_editions",
+    "available_snapshot_versions",
+    "read_snapshot_bytes",
+]

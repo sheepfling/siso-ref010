@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping
 from datetime import date as Date
 from types import MappingProxyType
-from typing import Annotated, Any, Self, TypeAlias
+from typing import Annotated, Any, ClassVar, Self, TypeAlias
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
@@ -29,13 +29,13 @@ Attributes = tuple[tuple[str, str], ...]
 Metadata = tuple[tuple[str, str], ...]
 
 
-class ReferenceModel(BaseModel):
+class _ReferenceModel(BaseModel):
     """Common immutable configuration for source and API result models."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid")
 
 
-class ChangeRequest(ReferenceModel):
+class ChangeRequest(_ReferenceModel):
     minimum: UnsignedInteger
     maximum: UnsignedInteger
 
@@ -46,7 +46,7 @@ class ChangeRequest(ReferenceModel):
         return self
 
 
-class SourceInfo(ReferenceModel):
+class SourceInfo(_ReferenceModel):
     """Attributes and annotations retained from one source XML element."""
 
     attributes: Attributes
@@ -57,7 +57,7 @@ class SourceInfo(ReferenceModel):
         return next((value for key, value in self.attributes if key == name), None)
 
 
-class ReferenceEntry(ReferenceModel):
+class ReferenceEntry(_ReferenceModel):
     """An enum row, range, or hierarchical entity entry as written in the XML."""
 
     tag: str
@@ -84,7 +84,7 @@ class ReferenceEntry(ReferenceModel):
         return self
 
 
-class TableAnnotation(ReferenceModel):
+class TableAnnotation(_ReferenceModel):
     """Textual description or header attached to an enumeration table."""
 
     tag: str
@@ -92,7 +92,7 @@ class TableAnnotation(ReferenceModel):
     source: SourceInfo
 
 
-class EnumerationTable(ReferenceModel):
+class EnumerationTable(_ReferenceModel):
     uid: UnsignedInteger
     name: str
     applicability: str | None
@@ -105,7 +105,7 @@ class EnumerationTable(ReferenceModel):
 EnumerationTableIndex: TypeAlias = Mapping[int, tuple[EnumerationTable, ...]]
 
 
-class EntityBranch(ReferenceModel):
+class EntityBranch(_ReferenceModel):
     kind: UnsignedByte
     domain: UnsignedByte
     country: UnsignedCountry
@@ -113,7 +113,7 @@ class EntityBranch(ReferenceModel):
     categories: tuple[ReferenceEntry, ...]
 
 
-class EntityTypeStandard(ReferenceModel):
+class EntityTypeStandard(_ReferenceModel):
     """Parsed SISO data, retaining source attributes and a typed edition date."""
 
     source: SourceInfo
@@ -159,3 +159,20 @@ class EntityTypeStandard(ReferenceModel):
         """Return the unique UID match, or ``None`` if missing or ambiguous."""
         matches = self.enumeration_tables_by_uid(uid)
         return matches[0] if len(matches) == 1 else None
+
+
+__all__ = [
+    "Attributes",
+    "ChangeRequest",
+    "EntityBranch",
+    "EntityTypeStandard",
+    "EnumerationTable",
+    "EnumerationTableIndex",
+    "Metadata",
+    "ReferenceEntry",
+    "SourceInfo",
+    "TableAnnotation",
+    "UnsignedByte",
+    "UnsignedCountry",
+    "UnsignedInteger",
+]

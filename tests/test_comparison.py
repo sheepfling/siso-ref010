@@ -7,7 +7,7 @@ import pytest
 
 from siso_ref010 import EntityType, EntityTypePrefix, SisoRef010API
 from siso_ref010.cli import main
-from siso_ref010.cli.text import print_history_text
+from siso_ref010.cli._text import print_history_text
 from siso_ref010.comparison import (
     ChangeAssessment,
     ChangeCounts,

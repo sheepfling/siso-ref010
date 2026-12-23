@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TypeAlias
 
+from ._references import referenced_tables
 from .errors import SisoRef010ValueError
 from .models.codes import (
     CategoryCode,
@@ -23,14 +24,13 @@ from .models.codes import (
 from .models.entity import create_key
 from .models.standard import (
     EntityTypeStandard,
-    EnumerationTable,
     EnumerationTableIndex,
     ReferenceEntry,
 )
 
 
 @dataclass(frozen=True, slots=True)
-class CatalogRow:
+class _CatalogRow:
     """One expanded hierarchy entry and the entity fields that contain it."""
 
     parents: tuple[int, ...]
@@ -170,36 +170,19 @@ def _child_code(parent_count: int, value: int) -> EntityFieldCode:
             raise ValueError(f"unsupported entity hierarchy depth: {parent_count}")
 
 
-def _referenced_tables(
-    xref: str | None, enumerations_by_uid: EnumerationTableIndex
-) -> tuple[EnumerationTable, ...]:
-    try:
-        uid = int(xref) if xref is not None else None
-    except ValueError:
-        uid = None
-    tables = enumerations_by_uid.get(uid, ()) if uid is not None else ()
-    if not tables:
-        raise SisoRef010ValueError(
-            f"Unresolved SISO enumeration cross-reference: {xref!r}",
-            code="unresolved_enumeration_reference",
-            context={"xref": xref},
-        )
-    return tables
-
-
 def _walk_entry(
     entry: ReferenceEntry,
     parents: tuple[int, ...],
     enumerations_by_uid: EnumerationTableIndex,
-) -> Iterator[CatalogRow]:
+) -> Iterator[_CatalogRow]:
     if entry.tag == "subcategory_xref":
-        tables = _referenced_tables(entry.source.get("xref"), enumerations_by_uid)
+        tables = referenced_tables(entry.source.get("xref"), enumerations_by_uid)
         for table in tables:
             for row in table.entries:
                 if row.description is None:
                     continue
                 for value in _entry_values(row):
-                    yield CatalogRow(parents, value, row.description)
+                    yield _CatalogRow(parents, value, row.description)
                     next_parents = (*parents, value)
                     for child in entry.children:
                         yield from _walk_entry(child, next_parents, enumerations_by_uid)
@@ -208,7 +191,7 @@ def _walk_entry(
     if entry.description is None:
         return
     for value in _entry_values(entry):
-        yield CatalogRow(parents, value, entry.description)
+        yield _CatalogRow(parents, value, entry.description)
         next_parents = (*parents, value)
         for child in entry.children:
             yield from _walk_entry(child, next_parents, enumerations_by_uid)
@@ -372,3 +355,11 @@ def build_catalog_data(standard: EntityTypeStandard | None) -> CatalogData:
         ambiguous_subcategories=MappingProxyType(ambiguous_subcategories),
         children_by_prefix=_freeze_children(children_by_prefix),
     )
+
+
+__all__ = [
+    "CatalogChild",
+    "CatalogData",
+    "ChildrenByPrefix",
+    "build_catalog_data",
+]

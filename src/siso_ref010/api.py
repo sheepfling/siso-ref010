@@ -10,28 +10,16 @@ from collections.abc import Callable, Iterable, Iterator
 from datetime import date as Date
 from enum import StrEnum
 from itertools import islice
-from typing import Final, Literal, cast, overload
+from typing import ClassVar, Final, Literal, cast, overload
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
+from . import comparison
 from ._descriptions import DescriptionData, EntityLookupError, description_lookup, stream
-from ._paths import PathInput, normalize_path
+from ._paths import normalize_path
 from ._version import __version__
 from .catalog import ReferenceCatalog
-from .comparison import (
-    ComparisonScope,
-    EditionDiff,
-    ValueHistory,
-)
-from .comparison import (
-    compare_editions as _compare_editions,
-)
-from .comparison import (
-    entity_history as _entity_history,
-)
-from .comparison import (
-    enumeration_history as _enumeration_history,
-)
+from .comparison import ComparisonScope, EditionDiff, ValueHistory
 from .errors import SisoRef010TypeError, SisoRef010ValueError
 from .inspection import (
     EditionInspector,
@@ -47,6 +35,7 @@ from .models._fields import LIMITS, NAMES
 from .models._inputs import EntityInput, complete_entity, entity_fields, typed_entity
 from .models.codes import EntityFieldCode, KindCode
 from .models.entity import EntityType, EntityTypePrefix
+from .parsing import PathInput
 from .query_backend import (
     EntityQueryBackend,
     EntityQueryPage,
@@ -57,13 +46,13 @@ from .snapshots import available_snapshot_editions
 from .sources import BUNDLED_STANDARD_SOURCE, BundledStandardSource, StandardSource
 
 
-class ResultModel(BaseModel):
+class _ResultModel(BaseModel):
     """Immutable API result with Pydantic-backed JSON serialization."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid")
 
 
-class EntityEncoding(ResultModel):
+class EntityEncoding(_ResultModel):
     """An entity's exact wire/key representation. JSON keys are decimal strings."""
 
     entity: EntityType
@@ -136,7 +125,7 @@ class EntityDescription(EntityEncoding):
         return self.status is ResolutionStatus.EXACT
 
 
-class SearchHit(ResultModel):
+class SearchHit(_ResultModel):
     entity: EntityType
     description: str | None
     candidate_descriptions: tuple[str, ...] = ()
@@ -153,7 +142,7 @@ class SearchHit(ResultModel):
         return len(self.candidate_descriptions) > 1
 
 
-class SearchResults(ResultModel):
+class SearchResults(_ResultModel):
     query: str
     total: int
     hits: tuple[SearchHit, ...]
@@ -170,7 +159,7 @@ class SearchResults(ResultModel):
         return len(self.hits) < self.total
 
 
-class EntityQueryResults(ResultModel):
+class EntityQueryResults(_ResultModel):
     """A page of source entity records matching structured field filters."""
 
     title: str
@@ -204,7 +193,7 @@ class EntityQueryResults(ResultModel):
         return self.offset + len(self.values) < self.total
 
 
-class EntityQueryWarmup(ResultModel):
+class EntityQueryWarmup(_ResultModel):
     """Summary of a structured-query backend warmup for one edition."""
 
     title: str
@@ -224,7 +213,7 @@ class EnumerationNameStatus(StrEnum):
     AMBIGUOUS_VALUE = "ambiguous_value"
 
 
-class EnumerationNameResolution(ResultModel):
+class EnumerationNameResolution(_ResultModel):
     """Range-aware value results grouped by UID for an exact table name."""
 
     name: str
@@ -272,7 +261,7 @@ _HIERARCHY: Final = (
 )
 
 
-class Choice(ResultModel):
+class Choice(_ResultModel):
     value: EntityFieldCode
     description: str
     ambiguous: bool = False
@@ -284,7 +273,7 @@ class Choice(ResultModel):
         return typed_entity(self.path) if self.path else None
 
 
-class CatalogCounts(ResultModel):
+class CatalogCounts(_ResultModel):
     countries: int
     kinds: int
     domains: int
@@ -292,13 +281,13 @@ class CatalogCounts(ResultModel):
     subcategories: int
 
 
-class Choices(ResultModel):
+class Choices(_ResultModel):
     collection: Collection
     parents: tuple[EntityFieldCode, ...]
     items: tuple[Choice, ...] = Field(serialization_alias="choices")
 
 
-class CatalogInfo(ResultModel):
+class CatalogInfo(_ResultModel):
     """Package and selected-edition details; source terms remain in the XML."""
 
     version: str
@@ -308,14 +297,14 @@ class CatalogInfo(ResultModel):
     counts: CatalogCounts
 
 
-class BundledStandards(ResultModel):
+class BundledStandards(_ResultModel):
     """Discoverable list of bundled standards and the default selection."""
 
     default_version: int
     versions: tuple[int, ...]
 
 
-class BundledEdition(ResultModel):
+class BundledEdition(_ResultModel):
     """Lightweight source metadata for one indexed bundled edition."""
 
     version: int
@@ -444,7 +433,7 @@ class SisoRef010API:
     ) -> ValueHistory:
         """Inspect one entity code's effective description across editions."""
         selected_source = source if source is not None else BUNDLED_STANDARD_SOURCE
-        return _entity_history(entity, source=selected_source, versions=versions)
+        return comparison.entity_history(entity, source=selected_source, versions=versions)
 
     @classmethod
     def enumeration_history(
@@ -457,7 +446,7 @@ class SisoRef010API:
     ) -> ValueHistory:
         """Inspect one enumeration table or value across editions."""
         selected_source = source if source is not None else BUNDLED_STANDARD_SOURCE
-        return _enumeration_history(uid, value, source=selected_source, versions=versions)
+        return comparison.enumeration_history(uid, value, source=selected_source, versions=versions)
 
     @classmethod
     def compare_editions(
@@ -473,7 +462,7 @@ class SisoRef010API:
     ) -> EditionDiff:
         """Return semantic changes between two editions with optional scope filters."""
         selected_source = source if source is not None else BUNDLED_STANDARD_SOURCE
-        return _compare_editions(
+        return comparison.compare_editions(
             from_version,
             to_version,
             source=selected_source,
