@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
-from typing import Annotated, ClassVar, Literal, TypeAlias
+from typing import Annotated, ClassVar, Literal, TypeAlias, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ._version import __version__
 from .catalog import ReferenceCatalog
+from .errors import SisoRef010ValueError
 from .inspection import (
     EditionInspector,
     EditionValue,
@@ -473,13 +474,34 @@ class EditionDiff(_ComparisonModel):
         semantic_meaning: SemanticMeaning | None = None,
         application_migration: ApplicationMigration | None = None,
     ) -> ReviewQueuePage:
-        """Return risk-ranked review items or explicitly selected lower-priority items."""
+        """Return risk-ranked review items or explicitly selected lower-priority items.
+
+        Raises:
+            ValueError: The diff is incomplete or the requested page is invalid.
+            SisoRef010ValueError: A filter value is outside its declared domain.
+        """
         if self.truncated:
             raise ValueError("A complete review queue requires an untruncated diff; use limit=None")
         if type(limit) is not int or limit < 1:
             raise ValueError("limit must be a positive integer")
         if type(offset) is not int or offset < 0:
             raise ValueError("offset must be a nonnegative integer")
+        for name, value, domain in (
+            ("priority", priority, ReviewPriority),
+            ("compatibility", compatibility, Compatibility),
+            ("scope", scope, RecordScope),
+            ("action", action, ChangeAction),
+            ("category", category, ChangeCategory),
+            ("identifier_resolution", identifier_resolution, Compatibility),
+            ("semantic_meaning", semantic_meaning, SemanticMeaning),
+            ("application_migration", application_migration, ApplicationMigration),
+        ):
+            if value is not None and value not in get_args(domain):
+                raise SisoRef010ValueError(
+                    f"Unsupported review filter {name}={value!r}",
+                    code="invalid_review_filter",
+                    context={"field": name, "value": value, "choices": get_args(domain)},
+                )
         rows = _rank_review_changes(
             self.changes,
             include_low_priority=priority == "low" or category is not None,
@@ -1631,7 +1653,7 @@ def compare_editions(
     limit: int | None = 500,
 ) -> EditionDiff:
     """Compare effective entity values and enumeration values between two editions."""
-    if scope not in {"all", "entities", "enumerations"}:
+    if scope not in get_args(ComparisonScope):
         raise ValueError(f"Unsupported comparison scope: {scope!r}")
     if entity_prefix is not None and (
         not 3 <= len(entity_prefix) <= 7

@@ -70,7 +70,6 @@ def _quality_commands(*, full: bool) -> tuple[tuple[str, ...], ...]:
         *data_checks,
         _python_module("pre_commit", "run", "--all-files"),
         _python_module("ruff", "check", "."),
-        _python_module("ruff", "check", "tests", "--select", "ANN"),
         _python_module("ruff", "format", "--check", "."),
         _python_module("pyright"),
         _python_module("pyright", "--project", "pyright-tests.json"),

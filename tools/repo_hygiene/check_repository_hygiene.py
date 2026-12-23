@@ -13,12 +13,12 @@ import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, ClassVar, Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, model_validator
 
 BASELINE = Path(__file__).with_name("repository-hygiene-baseline.json")
-Severity = Literal["error", "review"]
+Severity: TypeAlias = Literal["error", "review"]
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -29,12 +29,14 @@ class FindingFingerprint:
 
 
 class BaselineAcknowledgement(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(
+        frozen=True, extra="forbid", strict=True, validate_default=True
+    )
 
-    rule_id: str = Field(min_length=1)
-    path: str = Field(min_length=1)
-    evidence: str = Field(min_length=1)
-    reason: str = Field(min_length=1)
+    rule_id: Annotated[str, Field(min_length=1)]
+    path: Annotated[str, Field(min_length=1)]
+    evidence: Annotated[str, Field(min_length=1)]
+    reason: Annotated[str, Field(min_length=1)]
 
     @property
     def fingerprint(self) -> FindingFingerprint:
@@ -55,9 +57,11 @@ class BaselineAcknowledgement(BaseModel):
 
 
 class RepositoryHygieneBaseline(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(
+        frozen=True, extra="forbid", strict=True, validate_default=True
+    )
 
-    schema_version: StrictInt = Field(ge=1, le=1)
+    schema_version: Annotated[StrictInt, Field(ge=1, le=1)]
     acknowledged: list[BaselineAcknowledgement]
 
     @model_validator(mode="after")

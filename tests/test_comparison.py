@@ -5,7 +5,7 @@ from hashlib import sha256
 
 import pytest
 
-from siso_ref010 import SisoRef010API
+from siso_ref010 import SisoRef010API, SisoRef010ValueError
 from siso_ref010.cli import main
 from siso_ref010.cli._text import print_history_text
 from siso_ref010.comparison import (
@@ -904,6 +904,29 @@ def test_summary_and_review_queue_require_complete_diff(comparison_source: Memor
         complete.review_queue(limit=True)
     with pytest.raises(ValueError, match="offset must be a nonnegative integer"):
         complete.review_queue(offset=True)
+
+
+@pytest.mark.parametrize(
+    "name",
+    (
+        "priority",
+        "compatibility",
+        "scope",
+        "action",
+        "category",
+        "identifier_resolution",
+        "semantic_meaning",
+        "application_migration",
+    ),
+)
+def test_review_queue_rejects_unknown_filters(comparison_source: MemorySource, name: str) -> None:
+    diff = SisoRef010API.compare_editions(1, 2, source=comparison_source, limit=None)
+    with pytest.raises(SisoRef010ValueError) as error:
+        diff.review_queue(**{name: "typo"})  # pyright: ignore[reportArgumentType] -- untyped client
+    assert error.value.code == "invalid_review_filter"
+    assert error.value.context["field"] == name
+    assert error.value.context["value"] == "typo"
+    assert error.value.context["choices"]
 
 
 def test_comparison_and_history_reject_invalid_filters(comparison_source: MemorySource) -> None:

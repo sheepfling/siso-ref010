@@ -26,6 +26,15 @@ Names outside `__all__` and modules prefixed with an underscore are internal
 to that import path. Ordinary dependency imports keep their conventional names.
 Use standard library and third-party types from their own public modules.
 
+Construct `EntityType` with all seven integers in wire order, by keyword
+or with a mix of both. Python raises `TypeError` for missing, extra or
+duplicate arguments. Handle `SisoRef010TypeError` for noninteger codes and
+`SisoRef010ValueError` for out-of-range codes. Use `EntityTypePrefix` for
+a partial path. Import `EntityPrefixFields` from `siso_ref010.models.entity`
+to annotate a dictionary of prefix keywords. Trailing omissions and explicit
+`None` have the same lookup depth, but only supplied keys appear in
+`model_dump(exclude_unset=True)`.
+
 Public Pydantic models describe their fields in `model_json_schema()`. Pass
 `mode="serialization", by_alias=True` to inspect the JSON output, including
 computed fields. A nullable field can still be required.

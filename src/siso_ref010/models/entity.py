@@ -11,7 +11,7 @@ import struct
 from collections.abc import Iterable, Mapping, Sequence
 from enum import IntEnum
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final, NoReturn, Self
+from typing import Annotated, ClassVar, Final, NoReturn, Self, TypedDict, Unpack
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -31,6 +31,7 @@ from .codes import (
 __all__ = [
     "EntityDomain",
     "EntityKind",
+    "EntityPrefixFields",
     "EntityType",
     "EntityTypePrefix",
     "create_entity_domain_from_number",
@@ -236,17 +237,32 @@ class EntityType(BaseModel):
         Field(ge=0, le=255, description="Final discriminator within the selected specific variant."),
     ]
 
-    def __init__(self, *args: object, **data: object) -> None:
-        """Supply all seven fields in wire order, by name, or a combination of both."""
-        if len(args) > len(_NAMES):
-            raise TypeError(f"EntityType takes at most {len(_NAMES)} positional arguments")
-        values = dict(data)
-        for name, value in zip(_NAMES, args, strict=False):
-            if name in values:
-                raise TypeError(f"EntityType got multiple values for field {name!r}")
-            values[name] = value
+    def __init__(
+        self,
+        kind: int,
+        domain: int,
+        country: int,
+        category: int,
+        subcategory: int,
+        specific: int,
+        extra: int,
+    ) -> None:
+        """Supply all seven fields in wire order, by name, or a combination of both.
+
+        Raises:
+            TypeError: Arguments are missing, duplicated, unexpected or nonintegral.
+            SisoRef010ValueError: A code exceeds its unsigned wire range.
+        """
         try:
-            super().__init__(**values)
+            super().__init__(
+                kind=kind,
+                domain=domain,
+                country=country,
+                category=category,
+                subcategory=subcategory,
+                specific=specific,
+                extra=extra,
+            )
         except ValidationError as exc:
             _raise_entity_validation_error(exc)
 
@@ -333,6 +349,18 @@ class EntityType(BaseModel):
         return cls.from_key(int.from_bytes(value, "big"))
 
 
+class EntityPrefixFields(TypedDict, total=False):
+    """Keyword inputs for a contiguous prefix, preserving omitted keys and explicit nulls."""
+
+    kind: int | None
+    domain: int | None
+    country: int | None
+    category: int | None
+    subcategory: int | None
+    specific: int | None
+    extra: int | None
+
+
 class EntityTypePrefix(BaseModel):
     """A validated, contiguous prefix of the seven DIS entity fields."""
 
@@ -366,7 +394,7 @@ class EntityTypePrefix(BaseModel):
         Field(ge=0, le=255, description="Final discriminator within the selected specific variant."),
     ] = None
 
-    def __init__(self, **data: object) -> None:
+    def __init__(self, **data: Unpack[EntityPrefixFields]) -> None:
         """Supply consecutive fields by name, starting with kind."""
         super().__init__(**data)
 
