@@ -14,7 +14,7 @@ from siso_ref010.snapshots import SnapshotEdition, SnapshotIndex
 from tools.siso_ref010.standard_metadata import ProvenanceEntry, ProvenanceRegistry
 
 _DATA: Final[Path] = Path("src/siso_ref010/data/standards")
-_FORMAT: Final = "siso-ref010-snapshot-pack-1"
+_FORMAT: Final[str] = "siso-ref010-snapshot-pack-1"
 
 
 def _edition(source: ProvenanceEntry, payload: bytes, offset: int) -> SnapshotEdition:
