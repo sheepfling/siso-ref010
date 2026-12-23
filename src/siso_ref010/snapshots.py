@@ -21,9 +21,9 @@ __all__ = [
 ]
 
 
-_DATA_DIR: Final = "data/standards"
-_INDEX_FILE: Final = "index.json"
-_PACK_FILE: Final = "editions.xz"
+_DATA_DIR: Final[str] = "data/standards"
+_INDEX_FILE: Final[str] = "index.json"
+_PACK_FILE: Final[str] = "editions.xz"
 _DIGEST_PATTERN: Final = r"^[0-9a-f]{64}$"
 
 
@@ -105,6 +105,8 @@ def _validation_message(error: ValidationError) -> str:
     return f"Malformed bundled edition index: {details}"
 
 
+# Package data is fixed for the lifetime of an installation. Parse the index
+# once and verify the pack on first payload access, keeping discovery cheap.
 @lru_cache(maxsize=1)
 def _index() -> SnapshotIndex:
     try:

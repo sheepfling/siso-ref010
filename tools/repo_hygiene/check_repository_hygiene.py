@@ -13,11 +13,11 @@ import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Annotated, ClassVar, Literal, Self, TypeAlias
+from typing import Annotated, ClassVar, Final, Literal, Self, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, model_validator
 
-BASELINE = Path(__file__).with_name("repository-hygiene-baseline.json")
+_BASELINE: Final[Path] = Path(__file__).with_name("repository-hygiene-baseline.json")
 Severity: TypeAlias = Literal["error", "review"]
 
 
@@ -363,11 +363,11 @@ def scan_repository() -> list[Finding]:
 
 
 def _load_baseline() -> RepositoryHygieneBaseline:
-    raw = json.loads(BASELINE.read_text(encoding="utf-8"))
+    raw = json.loads(_BASELINE.read_text(encoding="utf-8"))
     try:
         baseline = RepositoryHygieneBaseline.model_validate(raw)
     except ValidationError as error:
-        raise ValueError(f"Invalid repository hygiene baseline {BASELINE}: {error}") from error
+        raise ValueError(f"Invalid repository hygiene baseline {_BASELINE}: {error}") from error
     return baseline
 
 

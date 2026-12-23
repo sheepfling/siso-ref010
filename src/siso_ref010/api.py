@@ -379,7 +379,7 @@ class Collection(StrEnum):
         return 0 if self is Collection.COUNTRIES else _HIERARCHY.index(self)
 
 
-_HIERARCHY: Final = (
+_HIERARCHY: Final[tuple[Collection, ...]] = (
     Collection.KINDS,
     Collection.DOMAINS,
     Collection.COUNTRIES,

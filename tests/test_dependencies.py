@@ -46,3 +46,28 @@ def test_first_party_dependencies_are_directional_and_acyclic() -> None:
         if not name.startswith(("tools", "siso_ref010.cli", "siso_ref010.__main__")):
             assert not any(dep.startswith("siso_ref010.cli") for dep in dependencies), (name, dependencies)
     graph.prepare()  # Raises CycleError with the offending import path.
+
+
+def test_module_constants_have_final_bindings() -> None:
+    """Check conventional constants separately from aliases, fields and exports."""
+    root = Path(__file__).resolve().parents[1]
+    paths = [root / "setup.py"]
+    for folder in ("src", "tools", "examples", "tests"):
+        paths.extend((root / folder).rglob("*.py"))
+    for path in paths:
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+                continue
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if not isinstance(target, ast.Name) or not target.id.isupper():
+                    continue
+                if isinstance(node.value, ast.Call) and ast.unparse(node.value.func) == "TypeVar":
+                    continue
+                location = f"{path.relative_to(root)}:{node.lineno} {target.id}"
+                assert isinstance(node, ast.AnnAssign), location
+                annotation = node.annotation
+                if isinstance(annotation, ast.Subscript):
+                    annotation = annotation.value
+                assert ast.unparse(annotation) == "Final", location
+                assert not isinstance(node.value, (ast.List, ast.Set, ast.Dict)), location

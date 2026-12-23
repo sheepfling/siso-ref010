@@ -4,14 +4,15 @@ import ast
 import pathlib
 import sys
 from pathlib import Path
+from typing import Final
 
 import pytest
 
-SOURCE = Path(__file__).parents[1] / "src/siso_ref010"
+_SOURCE: Final[Path] = Path(__file__).parents[1] / "src/siso_ref010"
 
 
 @pytest.mark.parametrize(
-    "path", sorted(SOURCE.rglob("*.py")), ids=lambda path: path.relative_to(SOURCE).as_posix()
+    "path", sorted(_SOURCE.rglob("*.py")), ids=lambda path: path.relative_to(_SOURCE).as_posix()
 )
 def test_runtime_imports_standard_library_or_pydantic(path: pathlib.Path) -> None:
     tree = ast.parse(path.read_text(encoding="utf-8"))

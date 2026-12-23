@@ -7,9 +7,9 @@ from typing import Final, cast
 
 from ..errors import SisoRef010TypeError, SisoRef010ValueError
 
-NAMES: Final = ("kind", "domain", "country", "category", "subcategory", "specific", "extra")
-LIMITS: Final = (255, 255, 65535, 255, 255, 255, 255)
-SHIFTS: Final = (56, 48, 32, 24, 16, 8, 0)
+NAMES: Final[tuple[str, ...]] = ("kind", "domain", "country", "category", "subcategory", "specific", "extra")
+LIMITS: Final[tuple[int, ...]] = (255, 255, 65535, 255, 255, 255, 255)
+SHIFTS: Final[tuple[int, ...]] = (56, 48, 32, 24, 16, 8, 0)
 
 
 def decimal_fields(text: str, *, prefix: bool, separator: str = ".") -> tuple[int, ...]:

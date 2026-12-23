@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Final
 
 import pytest
 from pydantic import ValidationError
@@ -11,12 +12,12 @@ from pydantic import ValidationError
 from siso_ref010.snapshots import SnapshotIndex
 from tools.siso_ref010.standard_metadata import ProvenanceRegistry
 
-STANDARDS = Path("src/siso_ref010/data/standards")
+_STANDARDS: Final[Path] = Path("src/siso_ref010/data/standards")
 
 
 def test_checked_in_provenance_and_pack_index_validate_as_typed_models() -> None:
-    provenance = ProvenanceRegistry.model_validate_json((STANDARDS / "PROVENANCE.json").read_bytes())
-    index = SnapshotIndex.model_validate_json((STANDARDS / "index.json").read_bytes())
+    provenance = ProvenanceRegistry.model_validate_json((_STANDARDS / "PROVENANCE.json").read_bytes())
+    index = SnapshotIndex.model_validate_json((_STANDARDS / "index.json").read_bytes())
 
     assert provenance.registry_schema == 2
     assert len(provenance.entries) == len(index.editions) == 18

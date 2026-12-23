@@ -1,7 +1,7 @@
 """Exercise public workflows without formatting DIS fields as dotted strings."""
 
 from collections.abc import Iterator
-from typing import Literal, cast
+from typing import Final, Literal, cast
 
 import pytest
 
@@ -17,7 +17,7 @@ from siso_ref010.api import EntityInput, EntityLookupError
 from siso_ref010.catalog import ReferenceCatalog
 from siso_ref010.parsing import EntityTypeXmlParser
 
-TROMP = (1, 3, 153, 6, 4, 2, 0)
+_TROMP: Final[tuple[int, ...]] = (1, 3, 153, 6, 4, 2, 0)
 
 
 @pytest.fixture(scope="module")
@@ -29,10 +29,10 @@ def test_named_lookup_and_typed_results(api: SisoRef010API) -> None:
     details = api.describe_fields(
         kind=1, domain=3, country=153, category=6, subcategory=4, specific=2, extra=0
     )
-    assert details == api.describe(TROMP)
-    assert details == api.describe(list(TROMP))
+    assert details == api.describe(_TROMP)
+    assert details == api.describe(list(_TROMP))
     with pytest.raises(SisoRef010TypeError):
-        api.describe(bytes(TROMP))
+        api.describe(bytes(_TROMP))
     assert details.display_description.endswith("F803 Tromp / Unspecified extra")
     assert details.qualified_description.endswith("F803 Tromp / Unknown extra 0")
     resolution = api.resolve_entity(details.entity)
@@ -43,11 +43,11 @@ def test_named_lookup_and_typed_results(api: SisoRef010API) -> None:
     explanation = api.explain_entity(resolution.entity)
     assert explanation.entity == resolution.code
     assert explanation.typed_entity == details.entity
-    assert api.describe(EntityTypePrefix.from_values(TROMP)) == details
-    assert api.inspector.entity_path(details.entity) == api.inspector.entity_path(TROMP)
+    assert api.describe(EntityTypePrefix.from_values(_TROMP)) == details
+    assert api.inspector.entity_path(details.entity) == api.inspector.entity_path(_TROMP)
     assert api.inspector.resolve_entity(details.entity) == resolution
-    unknown = api.resolve_entity((*TROMP[:-1], 255))
-    assert unknown.entity == EntityType(*TROMP[:-1], 255)
+    unknown = api.resolve_entity((*_TROMP[:-1], 255))
+    assert unknown.entity == EntityType(*_TROMP[:-1], 255)
     assert api.describe(unknown.entity).display_description.endswith("Unknown extra 255")
 
 
@@ -55,11 +55,11 @@ def test_prefix_stays_a_prefix(api: SisoRef010API) -> None:
     prefix = api.resolve_fields(kind=1, domain=3, country=153)
     assert prefix.entity == EntityTypePrefix.from_values((1, 3, 153))
     assert api.resolve_entity(prefix.entity) == prefix
-    assert api.resolve_entity(list(TROMP[:3])) == prefix
+    assert api.resolve_entity(list(_TROMP[:3])) == prefix
     assert api.choices("categories", prefix.entity) == api.choices("categories", "1.3.153")
-    assert api.choices("categories", list(TROMP[:3])) == api.children(prefix.entity)
+    assert api.choices("categories", list(_TROMP[:3])) == api.children(prefix.entity)
     with pytest.raises(SisoRef010TypeError):
-        api.choices("categories", bytes(TROMP[:3]))
+        api.choices("categories", bytes(_TROMP[:3]))
     with pytest.raises(SisoRef010ValueError, match="resolve_entity"):
         encode_entity(prefix.entity)
     with pytest.raises(ValueError, match="query_entities"):
@@ -76,10 +76,10 @@ def test_navigation_is_equivalent_to_generic_choices(api: SisoRef010API) -> None
     assert api.countries() == api.choices("countries")
     assert api.kinds() == api.choices("kinds")
     assert api.domains(kind=1) == api.choices("domains", (1,))
-    assert api.categories(kind=1, domain=3, country=153) == api.choices("categories", TROMP[:3])
-    assert api.subcategories(1, 3, 153, 6) == api.choices("subcategories", TROMP[:4])
-    assert api.specifics(1, 3, 153, 6, 4) == api.choices("specifics", TROMP[:5])
-    assert api.extras(1, 3, 153, 6, 4, 2) == api.choices("extras", TROMP[:6])
+    assert api.categories(kind=1, domain=3, country=153) == api.choices("categories", _TROMP[:3])
+    assert api.subcategories(1, 3, 153, 6) == api.choices("subcategories", _TROMP[:4])
+    assert api.specifics(1, 3, 153, 6, 4) == api.choices("specifics", _TROMP[:5])
+    assert api.extras(1, 3, 153, 6, 4, 2) == api.choices("extras", _TROMP[:6])
 
 
 def test_discover_before_resolving(api: SisoRef010API) -> None:
@@ -98,7 +98,7 @@ def test_kind_alias_and_query_result_reuse(api: SisoRef010API) -> None:
     assert "kind" not in page.model_dump()
     path = page.values[0].entity
     assert isinstance(path, EntityTypePrefix)
-    assert path.values == TROMP[:-1]
+    assert path.values == _TROMP[:-1]
     assert api.resolve_entity(path).not_supplied_components == ("extra",)
     with pytest.raises(SisoRef010ValueError, match="either kind"):
         api.query_entities(kind=1, entity_kind=1)
@@ -107,10 +107,10 @@ def test_kind_alias_and_query_result_reuse(api: SisoRef010API) -> None:
 
 
 def test_batch_order_errors_and_duplicates(api: SisoRef010API) -> None:
-    details = api.describe(TROMP)
+    details = api.describe(_TROMP)
     assert api.describe_many([]) == ()
-    assert api.describe_many(iter([TROMP, TROMP])) == (details, details)
-    inputs: list[EntityInput] = [TROMP, "bad", (1, 2), details.entity, (1, 3, 65536, 0, 0, 0, 0)]
+    assert api.describe_many(iter([_TROMP, _TROMP])) == (details, details)
+    inputs: list[EntityInput] = [_TROMP, "bad", (1, 2), details.entity, (1, 3, 65536, 0, 0, 0, 0)]
     with pytest.raises(SisoRef010ValueError) as error:
         api.describe_many(inputs)
     assert error.value.code == "invalid_entity_string"
@@ -132,7 +132,7 @@ def test_batch_order_errors_and_duplicates(api: SisoRef010API) -> None:
         api.describe_many([], errors=cast(Literal["raise"], "ignore"))
 
     def broken_source() -> Iterator[EntityInput]:
-        yield TROMP
+        yield _TROMP
         raise RuntimeError("source failed")
 
     with pytest.raises(RuntimeError, match="source failed"):
@@ -166,4 +166,4 @@ def test_search_does_not_format_or_parse_codes(api: SisoRef010API, monkeypatch: 
     monkeypatch.setattr(EntityType, "__str__", unexpected)
     result = api.search("F803 Tromp")
     assert result.total == 1
-    assert result.hits[0].entity == EntityType(*TROMP)
+    assert result.hits[0].entity == EntityType(*_TROMP)

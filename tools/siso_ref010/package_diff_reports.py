@@ -6,17 +6,18 @@ import argparse
 import json
 import re
 from pathlib import Path
+from typing import Final
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from pydantic import TypeAdapter
 
 from siso_ref010.comparison import ConciseEditionDiff, EditionDiff, EditionDiffSummary, ReviewQueuePage
 
-_REPORT_PATTERN = re.compile(
+_REPORT_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"siso-ref-010-v\d+-to-v\d+-(?:diff(?:-(?:concise|summary|review-queue))?\.json|summary\.txt)"
 )
-EVIDENCE_FILE = "siso-diff-test-evidence.json"
-README = """# SISO-REF-010 edition diff reports
+_EVIDENCE_FILE: Final[str] = "siso-diff-test-evidence.json"
+_README: Final[str] = """# SISO-REF-010 edition diff reports
 
 This archive contains the selected JSON report projections and text summaries
 for the chosen edition pairs. Projections can include audit, concise, summary,
@@ -61,9 +62,9 @@ def package_reports(reports_dir: Path, output: Path) -> tuple[str, ...]:
         raise FileNotFoundError(f"No edition-diff reports found in {reports_dir}")
     output.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(output, "w") as archive:
-        _write_entry(archive, "README.md", README.encode("utf-8"))
+        _write_entry(archive, "README.md", _README.encode("utf-8"))
         _write_entry(archive, "SCHEMA.json", _report_schema())
-        evidence = reports_dir / EVIDENCE_FILE
+        evidence = reports_dir / _EVIDENCE_FILE
         names = ["README.md", "SCHEMA.json"]
         if evidence.is_file():
             _write_entry(archive, "TEST-EVIDENCE.json", evidence.read_bytes())

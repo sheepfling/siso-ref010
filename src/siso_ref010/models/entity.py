@@ -74,7 +74,7 @@ class EntityDomain(IntEnum):
     SPACE = 5
 
 
-_ENTITY_KIND_DESCRIPTIONS: Final = MappingProxyType(
+_ENTITY_KIND_DESCRIPTIONS: Final[Mapping[EntityKind, str]] = MappingProxyType(
     dict(
         zip(
             EntityKind,
@@ -95,12 +95,12 @@ _ENTITY_KIND_DESCRIPTIONS: Final = MappingProxyType(
         )
     )
 )
-_ENTITY_DOMAIN_DESCRIPTIONS: Final = MappingProxyType(
+_ENTITY_DOMAIN_DESCRIPTIONS: Final[Mapping[EntityDomain, str]] = MappingProxyType(
     dict(zip(EntityDomain, ("Other", "Land", "Air", "Surface", "Subsurface", "Space"), strict=True))
 )
 
 _FIELD_LIMITS: Final[Mapping[str, int]] = MappingProxyType(dict(zip(NAMES, LIMITS, strict=True)))
-_UINT64_MAX: Final = (1 << 64) - 1
+_UINT64_MAX: Final[int] = (1 << 64) - 1
 
 
 def create_entity_kind_from_number(value: int | float) -> EntityKind | None:

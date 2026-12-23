@@ -84,6 +84,47 @@ stage starts. The steady-state driver runs unchanged against a selected
 checkout, so it loads that checkout inside the trace. Platform-specific
 RSS measurement uses the standard `resource` module where available.
 
+### Environment and configuration
+
+The library and CLI define no application environment variables. Select an
+edition and source through the Python API or CLI arguments. If a setting is
+added, resolve it once at that boundary and pass typed values inward. Keep
+one declaration for its name, default, validation and precedence. A settings
+model can own that declaration. Exclude secrets from output and diagnostics.
+
+`tools/siso_ref010/_environment.py` selects the system, temporary directory
+and locale variables passed to benchmark and offline consumer processes.
+Benchmarks keep executable lookup for Git and load the requested checkout.
+Offline checks use the virtual environment's executables and disable pip
+configuration files. Neither child environment inherits credentials or
+overrides for Python's home or import path. The steady-state driver imports
+the helper next to the script when comparing with an older checkout.
+
+Source builds are a separate integration boundary. `setup.py` prepends
+`src` to the pack builder's `PYTHONPATH` and preserves the build frontend's
+environment so its isolated dependencies remain available. The source
+distribution intentionally omits repository tools.
+
+### Constants and shared state
+
+Use `Final` for module constants and `_UPPER_CASE` for module-private names.
+A constant shared between modules may use `UPPER_CASE` inside a private
+module. It stays internal to the package. Declare supported constants in
+the public module's `__all__`. Use immutable values where contents must
+stay stable. `Final` alone only checks reassignment.
+
+- `BUNDLED_STANDARD_SOURCE` is a stateless default. The two public catalog
+  version constants describe the index at catalog import time.
+- Package data is fixed during a process. Snapshot loading caches the index
+  and successful pack verification once and retains at most four XML
+  payloads to avoid repeated decompression.
+- Bundled catalogs share projections under a lock to avoid duplicate
+  construction. Weak references release unused editions. Keep caches tied
+  to individual API instances when results depend on their chosen catalog.
+
+Review changes to public constants, configuration names, defaults,
+precedence and observable state lifetimes for compatibility.
+
 ### Python 3.11 compatibility exception
 
 This project retains Python 3.11 support for existing consumers. Raising

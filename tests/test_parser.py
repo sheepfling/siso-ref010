@@ -2,6 +2,7 @@ import hashlib
 import pathlib
 from datetime import date
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -11,13 +12,13 @@ from siso_ref010.models.entity import EntityType
 from siso_ref010.models.standard import EntityTypeStandard
 from siso_ref010.parsing import EntityTypeXmlParser, ParseError
 
-DATA_DIR = Path(__file__).parents[1] / "src/siso_ref010/data"
-FIXTURES = DATA_DIR / "standards"
+_DATA_DIR: Final[Path] = Path(__file__).parents[1] / "src/siso_ref010/data"
+_FIXTURES: Final[Path] = _DATA_DIR / "standards"
 
 
 @pytest.fixture(scope="module")
 def parsed() -> EntityTypeStandard:
-    return EntityTypeXmlParser.from_file(FIXTURES / "v37.xml")
+    return EntityTypeXmlParser.from_file(_FIXTURES / "v37.xml")
 
 
 def test_v37_xml_metadata_and_counts(parsed: EntityTypeStandard) -> None:
@@ -38,8 +39,8 @@ def test_v37_xml_metadata_and_counts(parsed: EntityTypeStandard) -> None:
 @pytest.mark.parametrize(
     "path,blob",
     [
-        (FIXTURES / "v37.xml", "eaafe0b868e5fe6b3497c915226f312ca9853c242fae11d2f6afcbfb53c8be8c"),
-        (DATA_DIR / "SISO-REF-010.xsd", "4f6cb195ac133daf745e3fd51e070534c99fc2cb5b53a8dc9a58e8c9e49327ab"),
+        (_FIXTURES / "v37.xml", "eaafe0b868e5fe6b3497c915226f312ca9853c242fae11d2f6afcbfb53c8be8c"),
+        (_DATA_DIR / "SISO-REF-010.xsd", "4f6cb195ac133daf745e3fd51e070534c99fc2cb5b53a8dc9a58e8c9e49327ab"),
     ],
 )
 def test_pinned_fixture_hashes(path: pathlib.Path, blob: str) -> None:
@@ -83,7 +84,7 @@ def test_reject_invalid_or_unsafe_xml(xml: str) -> None:
         EntityTypeXmlParser.from_string(xml)
 
 
-MINI = """<ebv xmlns="urn:test" title="Test" date="2026-01-01">
+_MINI: Final[str] = """<ebv xmlns="urn:test" title="Test" date="2026-01-01">
 <enum uid="29" name="Country"><enumrow value="153" description="Netherlands"/></enum>
 <enum uid="8" name="Platform Domain" applicability="1,3-5"><enumrow value="1" description="Land"/></enum>
 <cet name="Entity Types"><entity kind="1" domain="1" country="153"><category value="2" description="A">
@@ -93,7 +94,7 @@ MINI = """<ebv xmlns="urn:test" title="Test" date="2026-01-01">
 
 
 def test_singletons_namespace_qualification_and_deprecated() -> None:
-    parsed = EntityTypeXmlParser.from_string(MINI)
+    parsed = EntityTypeXmlParser.from_string(_MINI)
     catalog = ReferenceCatalog(parsed)
     assert catalog.country_count == 1
     assert catalog.domain_count == 4
@@ -116,7 +117,7 @@ def test_legacy_comprehensive_entity_table_name_is_loaded() -> None:
 
 def test_load_file_and_preserve_metadata(tmp_path: pathlib.Path) -> None:
     source = tmp_path / "input.xml"
-    source.write_text(MINI, encoding="utf-8")
+    source.write_text(_MINI, encoding="utf-8")
     parsed = EntityTypeXmlParser.from_file(source)
     assert parsed.title == "Test"
     assert parsed.date == date(2026, 1, 1)

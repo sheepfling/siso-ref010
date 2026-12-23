@@ -10,7 +10,7 @@ from importlib import import_module
 from pathlib import Path
 from pkgutil import walk_packages
 from types import ModuleType
-from typing import NewType, assert_type, cast, get_args, get_origin, get_overloads, get_type_hints
+from typing import Final, NewType, assert_type, cast, get_args, get_origin, get_overloads, get_type_hints
 
 import pytest
 from pydantic import BaseModel
@@ -85,6 +85,15 @@ def test_public_exports(module_name: str) -> None:
                         assert target.id in exports
                         assert isinstance(statement, ast.AnnAssign)
                         assert ast.unparse(statement.annotation) == "TypeAlias"
+
+
+def test_public_constants_retain_their_declared_types() -> None:
+    for name in _public_modules():
+        module = import_module(name)
+        annotations = get_type_hints(module)
+        for symbol in getattr(module, "__all__", ()):
+            if symbol.isupper():
+                assert get_origin(annotations[symbol]) is Final, f"{name}.{symbol}"
 
 
 def test_python_floor_matches_development_tools() -> None:

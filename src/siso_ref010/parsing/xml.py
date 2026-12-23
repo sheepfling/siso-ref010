@@ -10,7 +10,7 @@ from hashlib import sha256
 from io import TextIOBase
 from os import PathLike
 from pathlib import Path
-from typing import TypeAlias
+from typing import Final, TypeAlias
 
 from pydantic import ValidationError
 
@@ -34,7 +34,7 @@ class ParseError(SisoRef010ValueError):
     """Malformed XML or a record that cannot be read from the standard."""
 
 
-_ENTITY_ENTRY_TAGS = frozenset(
+_ENTITY_ENTRY_TAGS: Final[frozenset[str]] = frozenset(
     {
         "category",
         "category_range",

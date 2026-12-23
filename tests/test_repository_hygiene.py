@@ -76,7 +76,7 @@ def test_baseline_is_validated_into_typed_models(tmp_path: Path, monkeypatch: py
         '"evidence":"line", "reason":"reviewed"}]}',
         encoding="utf-8",
     )
-    monkeypatch.setattr(hygiene, "BASELINE", baseline)
+    monkeypatch.setattr(hygiene, "_BASELINE", baseline)
 
     loaded = _load_baseline()
     assert loaded.schema_version == 1
@@ -103,7 +103,7 @@ def test_baseline_rejects_invalid_shapes_through_model_validation(
 ) -> None:
     baseline = tmp_path / "baseline.json"
     baseline.write_text(payload, encoding="utf-8")
-    monkeypatch.setattr(hygiene, "BASELINE", baseline)
+    monkeypatch.setattr(hygiene, "_BASELINE", baseline)
 
     with pytest.raises(ValueError, match="Invalid repository hygiene baseline"):
         _load_baseline()
@@ -118,7 +118,7 @@ def test_baseline_model_rejects_duplicate_fingerprints(
         f'{{"schema_version":1,"acknowledged":[{record},{record}]}}',
         encoding="utf-8",
     )
-    monkeypatch.setattr(hygiene, "BASELINE", baseline)
+    monkeypatch.setattr(hygiene, "_BASELINE", baseline)
 
     with pytest.raises(ValueError, match="Invalid repository hygiene baseline"):
         _load_baseline()

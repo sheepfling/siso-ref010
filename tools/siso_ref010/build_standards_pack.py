@@ -13,8 +13,8 @@ from typing import Final, NamedTuple
 from siso_ref010.snapshots import SnapshotEdition, SnapshotIndex
 from tools.siso_ref010.standard_metadata import ProvenanceEntry, ProvenanceRegistry
 
-DATA = Path("src/siso_ref010/data/standards")
-FORMAT: Final = "siso-ref010-snapshot-pack-1"
+_DATA: Final[Path] = Path("src/siso_ref010/data/standards")
+_FORMAT: Final = "siso-ref010-snapshot-pack-1"
 
 
 def _edition(source: ProvenanceEntry, payload: bytes, offset: int) -> SnapshotEdition:
@@ -29,7 +29,7 @@ def _edition(source: ProvenanceEntry, payload: bytes, offset: int) -> SnapshotEd
     )
 
 
-def pack_is_current(data_dir: Path = DATA) -> bool:
+def pack_is_current(data_dir: Path = _DATA) -> bool:
     """Check source and pack fingerprints without parsing XML or recompressing."""
     try:
         manifest = ProvenanceRegistry.model_validate_json((data_dir / "PROVENANCE.json").read_bytes())
@@ -76,7 +76,7 @@ class PackSummary(NamedTuple):
 
 
 def build(preset: int = 9) -> PackSummary:
-    manifest = ProvenanceRegistry.model_validate_json((DATA / "PROVENANCE.json").read_bytes())
+    manifest = ProvenanceRegistry.model_validate_json((_DATA / "PROVENANCE.json").read_bytes())
     editions: list[SnapshotEdition] = []
     payloads: list[bytes] = []
     offset = 0
@@ -87,7 +87,7 @@ def build(preset: int = 9) -> PackSummary:
     )
     for row in entries:
         version = row.version
-        path = DATA / f"v{version}.xml"
+        path = _DATA / f"v{version}.xml"
         payload = path.read_bytes()
         if sha256(payload).hexdigest() != row.sha256:
             raise ValueError(f"v{version}: source XML SHA-256 differs from provenance")
@@ -105,7 +105,7 @@ def build(preset: int = 9) -> PackSummary:
         raise ValueError("No provenance-verified standards were found")
     pack = lzma.compress(b"".join(payloads), preset=preset)
     index = SnapshotIndex(
-        format=FORMAT,
+        format=_FORMAT,
         latest_version=editions[0].version,
         verified_scope=(
             "byte-identical to locally provenance-verified source XML; not publisher-signed authenticity"
@@ -115,8 +115,8 @@ def build(preset: int = 9) -> PackSummary:
         pack_sha256=sha256(pack).hexdigest(),
         editions=tuple(editions),
     )
-    (DATA / "editions.xz").write_bytes(pack)
-    (DATA / "index.json").write_text(
+    (_DATA / "editions.xz").write_bytes(pack)
+    (_DATA / "index.json").write_text(
         json.dumps(index.model_dump(mode="json"), indent=2) + "\n", encoding="utf-8"
     )
     return PackSummary(editions=len(editions), size_bytes=len(pack))

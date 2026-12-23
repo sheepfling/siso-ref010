@@ -8,7 +8,7 @@ import sys
 import weakref
 from collections.abc import Iterator
 from io import StringIO
-from typing import cast
+from typing import Final, cast
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
@@ -29,9 +29,9 @@ from siso_ref010.cli import main
 from siso_ref010.cli._schema import DescribeFailure, DescribeSuccess
 from siso_ref010.parsing import EntityTypeXmlParser
 
-EXACT = (1, 2, 225, 1, 3, 3, 4)
-TROMP = (1, 3, 153, 6, 4, 2, 0)
-UNKNOWN = (*TROMP[:-1], 255)
+_EXACT: Final[tuple[int, ...]] = (1, 2, 225, 1, 3, 3, 4)
+_TROMP: Final[tuple[int, ...]] = (1, 3, 153, 6, 4, 2, 0)
+_UNKNOWN: Final[tuple[int, ...]] = (*_TROMP[:-1], 255)
 
 
 @pytest.fixture(scope="module")
@@ -42,9 +42,9 @@ def api() -> SisoRef010API:
 @pytest.mark.parametrize(
     "fields,status,depth",
     [
-        (EXACT, ResolutionStatus.EXACT, 7),
-        (TROMP, ResolutionStatus.UNSPECIFIED, 6),
-        (UNKNOWN, ResolutionStatus.UNKNOWN, 6),
+        (_EXACT, ResolutionStatus.EXACT, 7),
+        (_TROMP, ResolutionStatus.UNSPECIFIED, 6),
+        (_UNKNOWN, ResolutionStatus.UNKNOWN, 6),
     ],
 )
 def test_description_contract(
@@ -88,7 +88,7 @@ def test_named_wire_and_enumeration_errors(api: SisoRef010API) -> None:
     with pytest.raises(SisoRef010ValueError) as exc:
         api.resolve_fields(kind=256)
     assert exc.value.context["field"] == "kind"
-    wire = EntityType(*EXACT).to_bytes()
+    wire = EntityType(*_EXACT).to_bytes()
     for buffer in (wire, bytearray(wire), memoryview(wire).cast("H"), memoryview(wire * 2)[::2]):
         assert api.describe_bytes(buffer).entity.to_bytes() == bytes(buffer)
     with pytest.raises(SisoRef010TypeError):
@@ -110,14 +110,14 @@ def test_stream_is_lazy_and_independent(api: SisoRef010API) -> None:
     consumed: list[int] = []
 
     def feed() -> Iterator[EntityInput]:
-        for i, value in enumerate((EXACT, UNKNOWN, (1, 1, 65536, 2, 3, 4, 5), EXACT)):
+        for i, value in enumerate((_EXACT, _UNKNOWN, (1, 1, 65536, 2, 3, 4, 5), _EXACT)):
             consumed.append(i)
             yield value
         raise RuntimeError("reader stopped")
 
     stream = api.iter_descriptions(feed(), errors="collect", exact=True)
     assert not consumed
-    assert next(stream) == api.describe_exact(EXACT)
+    assert next(stream) == api.describe_exact(_EXACT)
     assert consumed == [0]
     mismatch = next(stream)
     assert isinstance(mismatch, EntityLookupError)
@@ -125,13 +125,13 @@ def test_stream_is_lazy_and_independent(api: SisoRef010API) -> None:
     invalid = next(stream)
     assert isinstance(invalid, EntityLookupError)
     assert invalid.index == 2 and invalid.context["field"] == "country"
-    assert next(stream) == api.describe(EXACT)
+    assert next(stream) == api.describe(_EXACT)
     with pytest.raises(RuntimeError, match="reader stopped"):
         next(stream)
     with pytest.raises(SisoRef010ValueError) as error:
-        api.describe_many([EXACT, TROMP], exact=True)
+        api.describe_many([_EXACT, _TROMP], exact=True)
     assert error.value.context["index"] == 1
-    first, second = api.describe_many([EXACT, EXACT])
+    first, second = api.describe_many([_EXACT, _EXACT])
     assert first.model_fields_set is not second.model_fields_set
     assert first.entity.model_fields_set is not second.entity.model_fields_set
 
@@ -166,9 +166,9 @@ def test_walk_without_rebuilding_codes(api: SisoRef010API) -> None:
     row = api.query_entities(text="F803 Tromp").values[0]
     assert hit.source_depth == 6
     assert hit.source_entity == row.entity
-    assert api.children(row) == api.children(hit) == api.extras(*TROMP[:-1])
+    assert api.children(row) == api.children(hit) == api.extras(*_TROMP[:-1])
     with pytest.raises(SisoRef010ValueError, match="last entity field"):
-        api.children(EXACT)
+        api.children(_EXACT)
     with pytest.raises(SisoRef010ValueError, match="categories"):
         api.children(api.countries().items[0])
 
@@ -192,14 +192,14 @@ def test_cache_invalidation_and_explicit_zero() -> None:
 
 
 def test_cli_numeric_parity(capsys: pytest.CaptureFixture[str]) -> None:
-    entity = EntityType(*EXACT)
-    for args in ([*map(str, EXACT)], ["--key", str(entity.to_key())], ["--wire", entity.to_bytes().hex()]):
+    entity = EntityType(*_EXACT)
+    for args in ([*map(str, _EXACT)], ["--key", str(entity.to_key())], ["--wire", entity.to_bytes().hex()]):
         assert main(["--standard-version", "37", "describe", *args, "--exact", "--json"]) == 0
         result = json.loads(capsys.readouterr().out)["result"]
         assert result["is_exact"] and result["matched_depth"] == 7
     assert main(["query", "--kind", "1", "--limit", "1", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["result"]["entity_kind"] == 1
-    assert main(["describe", *map(str, UNKNOWN)]) == 0
+    assert main(["describe", *map(str, _UNKNOWN)]) == 0
     assert "Unknown fields: extra" in capsys.readouterr().err
 
 
@@ -213,7 +213,7 @@ def test_cli_numeric_parity(capsys: pytest.CaptureFixture[str]) -> None:
         ["--jsonl", "--qualified"],
         ["--key", "1", "1.2.3.4.5.6.7"],
         ["1.2.3"],
-        ["--exact", *map(str, TROMP)],
+        ["--exact", *map(str, _TROMP)],
     ],
 )
 def test_cli_corrections_use_commands(args: list[str], capsys: pytest.CaptureFixture[str]) -> None:
@@ -227,7 +227,7 @@ def test_cli_corrections_use_commands(args: list[str], capsys: pytest.CaptureFix
 def test_json_lines_continue_after_errors(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    lines = ['"1.2.225.1.3.3.4"', "bad", "[true]", json.dumps(UNKNOWN), json.dumps(EXACT)]
+    lines = ['"1.2.225.1.3.3.4"', "bad", "[true]", json.dumps(_UNKNOWN), json.dumps(_EXACT)]
     monkeypatch.setattr("sys.stdin", StringIO("\n".join(lines)))
     assert main(["--standard-version", "37", "describe", "--exact", "--jsonl"]) == 2
     captured = capsys.readouterr()
@@ -238,7 +238,7 @@ def test_json_lines_continue_after_errors(
     assert set(records[0]) == {"schema_version", "command", "index", "result"}
     assert set(records[1]) == {"schema_version", "command", "index", "error"}
     assert set(records[1]["error"]) == {"type", "code", "message", "context"}
-    assert records[0]["result"] == SisoRef010API.bundled(37).describe(EXACT).model_dump(
+    assert records[0]["result"] == SisoRef010API.bundled(37).describe(_EXACT).model_dump(
         mode="json", by_alias=True
     )
     assert records[0]["result"] == records[-1]["result"]
@@ -247,7 +247,7 @@ def test_json_lines_continue_after_errors(
         "invalid_json_entity",
         "entity_not_exact",
     ]
-    monkeypatch.setattr("sys.stdin", StringIO(json.dumps(TROMP)))
+    monkeypatch.setattr("sys.stdin", StringIO(json.dumps(_TROMP)))
     assert main(["describe", "--jsonl"]) == 0
     assert json.loads(capsys.readouterr().out)["result"]["status"] == "unspecified"
 
@@ -256,7 +256,7 @@ def test_json_line_variants_exclude_contradictory_states(api: SisoRef010API) -> 
     response = TypeAdapter(DescribeSuccess | DescribeFailure)
     header = {"index": 0, "command": "describe", "schema_version": 1}
     error = {"code": "bad_code", "type": "ValueError", "message": "Invalid code", "context": {}}
-    result = api.describe(EXACT)
+    result = api.describe(_EXACT)
     assert isinstance(response.validate_python({**header, "result": result}), DescribeSuccess)
     assert isinstance(response.validate_python({**header, "error": error}), DescribeFailure)
     for invalid in (
