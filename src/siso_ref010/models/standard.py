@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping
 from datetime import date as Date
 from types import MappingProxyType
-from typing import Annotated, Any, Self, TypeAlias
+from typing import Annotated, Any, ClassVar, Self, TypeAlias
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
@@ -32,7 +32,7 @@ Metadata = tuple[tuple[str, str], ...]
 class _ReferenceModel(BaseModel):
     """Common immutable configuration for source and API result models."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid")
 
 
 class ChangeRequest(_ReferenceModel):

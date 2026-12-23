@@ -11,27 +11,15 @@ from collections.abc import Iterable, Iterator
 from datetime import date as Date
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Final, cast
+from typing import ClassVar, Final, cast
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
-from ._paths import PathInput, normalize_path
+from . import comparison
+from ._paths import normalize_path
 from ._version import __version__
 from .catalog import ReferenceCatalog
-from .comparison import (
-    ComparisonScope,
-    EditionDiff,
-    ValueHistory,
-)
-from .comparison import (
-    compare_editions as _compare_editions,
-)
-from .comparison import (
-    entity_history as _entity_history,
-)
-from .comparison import (
-    enumeration_history as _enumeration_history,
-)
+from .comparison import ComparisonScope, EditionDiff, ValueHistory
 from .errors import SisoRef010TypeError, SisoRef010ValueError
 from .inspection import (
     EditionInspector,
@@ -44,6 +32,7 @@ from .inspection import (
 )
 from .models.codes import EntityFieldCode
 from .models.entity import EntityType, EntityTypePrefix
+from .parsing import PathInput
 from .query_backend import (
     EntityQueryBackend,
     EntityQueryPage,
@@ -57,7 +46,7 @@ from .sources import BUNDLED_STANDARD_SOURCE, BundledStandardSource, StandardSou
 class _ResultModel(BaseModel):
     """Immutable API result with Pydantic-backed JSON serialization."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid")
 
 
 class EntityEncoding(_ResultModel):
@@ -420,7 +409,7 @@ class SisoRef010API:
     ) -> ValueHistory:
         """Inspect one entity code's effective description across editions."""
         selected_source = source if source is not None else BUNDLED_STANDARD_SOURCE
-        return _entity_history(entity, source=selected_source, versions=versions)
+        return comparison.entity_history(entity, source=selected_source, versions=versions)
 
     @classmethod
     def enumeration_history(
@@ -433,7 +422,7 @@ class SisoRef010API:
     ) -> ValueHistory:
         """Inspect one enumeration table or value across editions."""
         selected_source = source if source is not None else BUNDLED_STANDARD_SOURCE
-        return _enumeration_history(uid, value, source=selected_source, versions=versions)
+        return comparison.enumeration_history(uid, value, source=selected_source, versions=versions)
 
     @classmethod
     def compare_editions(
@@ -449,7 +438,7 @@ class SisoRef010API:
     ) -> EditionDiff:
         """Return semantic changes between two editions with optional scope filters."""
         selected_source = source if source is not None else BUNDLED_STANDARD_SOURCE
-        return _compare_editions(
+        return comparison.compare_editions(
             from_version,
             to_version,
             source=selected_source,

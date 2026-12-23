@@ -74,6 +74,7 @@ def _quality_commands(*, full: bool) -> tuple[tuple[str, ...], ...]:
         _python_module("ruff", "format", "--check", "."),
         _python_module("pyright"),
         _python_module("pyright", "--project", "pyright-tests.json"),
+        _python_module("pyright", "--verifytypes", "siso_ref010", "--ignoreexternal"),
     )
     if full:
         return (

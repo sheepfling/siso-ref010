@@ -11,7 +11,7 @@ import struct
 from collections.abc import Mapping
 from enum import IntEnum
 from types import MappingProxyType
-from typing import Annotated, Final, NoReturn, Self
+from typing import Annotated, ClassVar, Final, NoReturn, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -191,7 +191,7 @@ def _pack_key(values: tuple[int, ...], *, signed: bool = True) -> EntityKey:
 class EntityType(BaseModel):
     """Frozen Pydantic model for the seven bounded DIS Entity Type fields."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid", strict=True)
 
     kind: Annotated[KindCode, Field(ge=0, le=255)]
     domain: Annotated[DomainCode, Field(ge=0, le=255)]
@@ -293,7 +293,7 @@ class EntityType(BaseModel):
 class EntityTypePrefix(BaseModel):
     """A validated, contiguous prefix of the seven DIS entity fields."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid", strict=True)
 
     kind: Annotated[KindCode | None, Field(ge=0, le=255)] = None
     domain: Annotated[DomainCode | None, Field(ge=0, le=255)] = None

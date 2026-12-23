@@ -7,7 +7,7 @@ from threading import RLock
 from typing import cast
 from weakref import WeakValueDictionary
 
-from ._paths import PathInput, normalize_path
+from ._paths import normalize_path
 from .errors import SisoRef010ValueError
 from .models.codes import (
     CategoryCode,
@@ -22,7 +22,7 @@ from .models.codes import (
 )
 from .models.entity import EntityType, create_key
 from .models.standard import EntityTypeStandard
-from .parsing.xml import EntityTypeXmlParser
+from .parsing import EntityTypeXmlParser, PathInput
 from .projection import CatalogChild, CatalogData, ChildrenByPrefix, build_catalog_data
 from .sources import BUNDLED_STANDARD_SOURCE, BundledStandardSource, StandardSource
 

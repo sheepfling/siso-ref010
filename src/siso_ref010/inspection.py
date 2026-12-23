@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cached_property
-from typing import Literal, TypeAlias, cast
+from typing import ClassVar, Literal, TypeAlias, cast
 
 from pydantic import BaseModel, ConfigDict, computed_field
 
@@ -85,10 +85,12 @@ class IdentityClassification(StrEnum):
     LIBRARY_IDENTITY_COLLISION = "library_identity_collision"
 
 
-class EditionIdentityGroup(BaseModel):
-    """Repeated value identity with source-row and hierarchy-context evidence."""
+class _InspectionModel(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid")
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+
+class EditionIdentityGroup(_InspectionModel):
+    """Repeated value identity with source-row and hierarchy-context evidence."""
 
     key: str
     uuid: str | None
@@ -104,10 +106,8 @@ class EditionIdentityGroup(BaseModel):
     message: str
 
 
-class EditionIdentityDiagnostics(BaseModel):
+class EditionIdentityDiagnostics(_InspectionModel):
     """Counts and grouped evidence for repeated UUID and library identities."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     checked: bool
     error: str | None
@@ -124,10 +124,8 @@ class EditionIdentityDiagnostics(BaseModel):
     groups: tuple[EditionIdentityGroup, ...]
 
 
-class EditionSemanticCheck(BaseModel):
+class EditionSemanticCheck(_InspectionModel):
     """Whether a named semantic integrity check ran and how many findings it had."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     code: str
     status: SemanticCheckStatus
@@ -135,10 +133,8 @@ class EditionSemanticCheck(BaseModel):
     description: str
 
 
-class EnumerationTableInfo(BaseModel):
+class EnumerationTableInfo(_InspectionModel):
     """Summary for one source enumeration table."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     uid: int
     name: str
@@ -155,10 +151,8 @@ class EnumerationTableInfo(BaseModel):
         return self.declared_size_bits
 
 
-class EditionValue(BaseModel):
+class EditionValue(_InspectionModel):
     """One source value with its edition, table, hierarchy, and XML metadata."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     kind: EditionValueKind
     tag: str
@@ -199,10 +193,8 @@ class EditionSearchHit(EditionValue):
     matched_fields: tuple[str, ...]
 
 
-class EntityResolution(BaseModel):
+class EntityResolution(_InspectionModel):
     """Resolution outcome for a full entity code or contiguous field prefix."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     code: str
     status: ResolutionStatus
@@ -238,10 +230,8 @@ class EntityResolution(BaseModel):
         return names[self.requested_depth :]
 
 
-class EnumerationValueResolution(BaseModel):
+class EnumerationValueResolution(_InspectionModel):
     """Resolve a value while keeping table identity and value ambiguity separate."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     table_uid: int
     value: int
@@ -257,10 +247,8 @@ class EditionExampleKind(StrEnum):
     ENTITY_RESOLUTION = "entity_resolution"
 
 
-class EditionInspectionExample(BaseModel):
+class EditionInspectionExample(_InspectionModel):
     """A reproducible query and its typed result for one edition report."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     kind: EditionExampleKind
     query: str
@@ -269,10 +257,8 @@ class EditionInspectionExample(BaseModel):
     result: EnumerationTableInfo | EnumerationValueResolution | EntityResolution
 
 
-class EditionSummary(BaseModel):
+class EditionSummary(_InspectionModel):
     """Counts and identity for the parsed standard and its inspectable values."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     title: str
     date: str
@@ -324,10 +310,8 @@ class EditionSummary(BaseModel):
         return self.unclassified_entity_rows
 
 
-class EditionSearchResults(BaseModel):
+class EditionSearchResults(_InspectionModel):
     """Edition-scoped value search with total and bounded hits."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     title: str
     date: str
@@ -348,10 +332,8 @@ class EditionSearchResults(BaseModel):
         return self.offset + len(self.hits) < self.total
 
 
-class EditionTableResults(BaseModel):
+class EditionTableResults(_InspectionModel):
     """Edition-scoped enumeration table listing."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     title: str
     date: str
@@ -371,10 +353,8 @@ class EditionTableResults(BaseModel):
         return self.returned < self.total
 
 
-class EditionValueResults(BaseModel):
+class EditionValueResults(_InspectionModel):
     """Edition-scoped value listing with explicit filters and limit."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     title: str
     date: str
@@ -397,10 +377,8 @@ class EditionValueResults(BaseModel):
         return len(self.values) < self.total
 
 
-class EditionUUIDResults(BaseModel):
+class EditionUUIDResults(_InspectionModel):
     """Edition-scoped matches for one source UUID."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     title: str
     date: str
@@ -420,10 +398,8 @@ class EditionUUIDResults(BaseModel):
         return self.returned < self.total
 
 
-class EntityExplanation(BaseModel):
+class EntityExplanation(_InspectionModel):
     """Source rows that define the hierarchy path for one entity code."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     entity: str
     description: str
@@ -432,10 +408,8 @@ class EntityExplanation(BaseModel):
     resolution: EntityResolution
 
 
-class EditionDiagnostic(BaseModel):
+class EditionDiagnostic(_InspectionModel):
     """One source-integrity or metadata observation."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     code: str
     severity: DiagnosticSeverity
@@ -445,10 +419,8 @@ class EditionDiagnostic(BaseModel):
     table_name: str | None = None
 
 
-class EditionDiagnosticGroup(BaseModel):
+class EditionDiagnosticGroup(_InspectionModel):
     """Compact aggregate for one severity, diagnostic code, and source table."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     code: str
     severity: DiagnosticSeverity
@@ -459,10 +431,8 @@ class EditionDiagnosticGroup(BaseModel):
     sample_locations: tuple[str, ...]
 
 
-class EditionDiagnostics(BaseModel):
+class EditionDiagnostics(_InspectionModel):
     """Edition diagnostics with aggregate counts and a bounded finding page."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     title: str
     date: str
@@ -485,10 +455,8 @@ class EditionDiagnostics(BaseModel):
         return self.offset + self.returned < self.total
 
 
-class EditionIdentity(BaseModel):
+class EditionIdentity(_InspectionModel):
     """Source identity and integrity metadata for one parsed edition."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     title: str
     date: str
@@ -500,10 +468,8 @@ class EditionIdentity(BaseModel):
     package_version: str
 
 
-class EditionValidation(BaseModel):
+class EditionValidation(_InspectionModel):
     """Scope-labeled validation and provenance results for one parsed source."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     xml_well_formedness: ValidationStatus
     typed_model_validation: ValidationStatus
@@ -514,19 +480,15 @@ class EditionValidation(BaseModel):
     semantic_checks: tuple[EditionSemanticCheck, ...]
 
 
-class EditionAudit(BaseModel):
+class EditionAudit(_InspectionModel):
     """Optional full table inventory and individual diagnostic findings."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     enumeration_tables: tuple[EnumerationTableInfo, ...]
     diagnostics: EditionDiagnostics
 
 
-class EditionReport(BaseModel):
+class EditionReport(_InspectionModel):
     """Concise, typed overview of one edition and its diagnostics."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     identity: EditionIdentity
     validation: EditionValidation
@@ -693,6 +655,10 @@ def _walk_entity_entries(
 
 class EditionInspector:
     """Read-only queries over all enumeration and entity values in one edition."""
+
+    standard: EntityTypeStandard
+    provenance_status: ProvenanceStatus
+    edition_number: int | None
 
     def __init__(
         self,
