@@ -96,6 +96,9 @@ def test_projection_parser_edges() -> None:
     )
     assert _entry_values(empty) == ()
     assert tuple(_walk_entry(empty, (), {})) == ()
+    entry = empty.model_copy(update={"description": "choices", "value_min": 1, "value_max": 2})
+    rows = list(_walk_entry(entry, iter([1, 2, 3]), {}))
+    assert [(row.parents, row.value) for row in rows] == [((1, 2, 3), 1), ((1, 2, 3), 2)]
 
     no_domain_labels = EntityTypeXmlParser.from_string(
         '<ebv><enum uid="8" name="Platform Domain" applicability="1"><enumrow value="2"/></enum></ebv>'

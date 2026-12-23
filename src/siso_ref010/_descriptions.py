@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
 from functools import lru_cache
-from typing import Literal, TypedDict, TypeVar
+from typing import Annotated, ClassVar, Literal, TypedDict, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .catalog import ReferenceCatalog
 from .errors import SisoRef010Error, SisoRef010TypeError, SisoRef010ValueError
@@ -56,13 +56,17 @@ def description_lookup(
     return lookup
 
 
-class EntityLookupError(BaseModel, frozen=True, extra="forbid"):
+class EntityLookupError(BaseModel):
     """One failed lookup in an ordered batch. Indexes start at zero."""
 
-    index: int
-    code: str
-    message: str
-    context: dict[str, object] = Field(default_factory=dict)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid", validate_default=True)
+
+    index: Annotated[int, Field(description="Zero-based position of the failing input in the batch.")]
+    code: Annotated[str, Field(description="Machine-readable identifier for this diagnostic.")]
+    message: Annotated[str, Field(description="Human-readable description of the lookup failure.")]
+    context: Annotated[
+        dict[str, object], Field(description="Additional diagnostic values supplied by the failed lookup.")
+    ] = Field(default_factory=dict)
 
 
 _T = TypeVar("_T")
@@ -86,8 +90,7 @@ def stream(
             result = describe(entity)
         except SisoRef010Error as exc:
             if errors == "raise":
-                exc.context["index"] = index
-                raise
-            yield EntityLookupError(index=index, code=exc.code, message=str(exc), context=exc.context)
+                raise type(exc)(str(exc), code=exc.code, context={**exc.context, "index": index}) from exc
+            yield EntityLookupError(index=index, code=exc.code, message=str(exc), context=dict(exc.context))
         else:
             yield result

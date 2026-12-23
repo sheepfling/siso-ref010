@@ -50,7 +50,7 @@ def write_json_error(
     error: CliErrorPayload = {"type": error_type, "message": message}
     if package_error is not None:
         error["code"] = package_error.code
-        error["context"] = package_error.context
+        error["context"] = dict(package_error.context)
     print(
         json.dumps(
             {

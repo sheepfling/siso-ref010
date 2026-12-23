@@ -7,7 +7,7 @@ The Python model validates wire fields rather than silently coercing malformed i
 from __future__ import annotations
 
 import struct
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from enum import IntEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, ClassVar, Final, NoReturn, Self, cast
@@ -28,8 +28,24 @@ from .codes import (
     SubcategoryCode,
 )
 
+__all__ = [
+    "EntityDomain",
+    "EntityKind",
+    "EntityType",
+    "EntityTypePrefix",
+    "create_entity_domain_from_number",
+    "create_entity_domain_from_string",
+    "create_entity_kind_from_number",
+    "create_entity_kind_from_string",
+    "create_key",
+    "get_entity_domain_description",
+    "get_entity_kind_description",
+]
+
 
 class EntityKind(IntEnum):
+    """Standard DIS entity kinds understood without loading a catalog."""
+
     OTHER = 0
     PLATFORM = 1
     MUNITION = 2
@@ -84,6 +100,7 @@ _UINT64_MAX: Final = (1 << 64) - 1
 
 
 def create_entity_kind_from_number(value: int | float) -> EntityKind | None:
+    """Match an integral kind code, returning None if unknown."""
     if isinstance(value, bool):
         return None
     if isinstance(value, float):
@@ -97,6 +114,7 @@ def create_entity_kind_from_number(value: int | float) -> EntityKind | None:
 
 
 def create_entity_domain_from_number(value: int | float) -> EntityDomain | None:
+    """Match an integral platform domain code, returning None if unknown."""
     if isinstance(value, bool):
         return None
     if isinstance(value, float):
@@ -110,6 +128,7 @@ def create_entity_domain_from_number(value: int | float) -> EntityDomain | None:
 
 
 def create_entity_kind_from_string(name: str) -> EntityKind | None:
+    """Match a kind label ignoring case, spaces and slashes, or return None."""
     normalized = name.lower().replace("/", "").replace(" ", "")
     return next(
         (
@@ -122,17 +141,20 @@ def create_entity_kind_from_string(name: str) -> EntityKind | None:
 
 
 def create_entity_domain_from_string(name: str) -> EntityDomain | None:
+    """Match a platform domain label ignoring case, returning None if unknown."""
     return next(
         (domain for domain, text in _ENTITY_DOMAIN_DESCRIPTIONS.items() if text.lower() == name.lower()), None
     )
 
 
 def get_entity_kind_description(kind: int) -> str | None:
+    """Return the built-in kind label, or None for an unknown code."""
     value = create_entity_kind_from_number(kind)
     return _ENTITY_KIND_DESCRIPTIONS.get(value) if value is not None else None
 
 
 def get_entity_domain_description(domain: int) -> str | None:
+    """Return the built-in platform domain label, or None for an unknown code."""
     value = create_entity_domain_from_number(domain)
     return _ENTITY_DOMAIN_DESCRIPTIONS.get(value) if value is not None else None
 
@@ -160,7 +182,7 @@ def create_key(
     return _pack_key((kind, domain, country, category, subcategory, specific, extra), signed=signed)
 
 
-def _pack_key(values: tuple[int, ...], *, signed: bool = True) -> EntityKey:
+def _pack_key(values: Iterable[int], *, signed: bool = True) -> EntityKey:
     key = 0
     for name, value, shift, limit in zip(
         NAMES,
@@ -188,21 +210,41 @@ def _pack_key(values: tuple[int, ...], *, signed: bool = True) -> EntityKey:
 class EntityType(BaseModel):
     """Frozen Pydantic model for the seven bounded DIS Entity Type fields."""
 
-    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid", strict=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(
+        frozen=True, extra="forbid", validate_default=True, strict=True
+    )
 
-    kind: Annotated[KindCode, Field(ge=0, le=LIMITS[0])]
-    domain: Annotated[DomainCode, Field(ge=0, le=LIMITS[1])]
-    country: Annotated[CountryCode, Field(ge=0, le=LIMITS[2])]
-    category: Annotated[CategoryCode, Field(ge=0, le=LIMITS[3])]
-    subcategory: Annotated[SubcategoryCode, Field(ge=0, le=LIMITS[4])]
-    specific: Annotated[SpecificCode, Field(ge=0, le=LIMITS[5])]
-    extra: Annotated[ExtraCode, Field(ge=0, le=LIMITS[6])]
+    kind: Annotated[
+        KindCode, Field(ge=0, le=LIMITS[0], description="Entity kind code at the root of the hierarchy.")
+    ]
+    domain: Annotated[
+        DomainCode, Field(ge=0, le=LIMITS[1], description="Domain code within the selected kind.")
+    ]
+    country: Annotated[
+        CountryCode, Field(ge=0, le=LIMITS[2], description="Country code for this entity branch.")
+    ]
+    category: Annotated[
+        CategoryCode,
+        Field(ge=0, le=LIMITS[3], description="Category code within the kind, domain and country."),
+    ]
+    subcategory: Annotated[
+        SubcategoryCode,
+        Field(ge=0, le=LIMITS[4], description="Subcategory code under the selected category."),
+    ]
+    specific: Annotated[
+        SpecificCode,
+        Field(ge=0, le=LIMITS[5], description="Specific variant within the selected subcategory."),
+    ]
+    extra: Annotated[
+        ExtraCode,
+        Field(ge=0, le=LIMITS[6], description="Final discriminator within the selected specific variant."),
+    ]
 
     # Expose the seven positional-or-keyword fields to IDEs. At runtime keep
     # Pydantic's validation errors for omitted, extra and duplicate arguments.
     if TYPE_CHECKING:
 
-        def __init__(
+        def __init__(  # noqa: D107 - documented on the runtime implementation
             self,
             kind: int,
             domain: int,
@@ -215,7 +257,7 @@ class EntityType(BaseModel):
     else:
 
         def __init__(self, *args: object, **data: object) -> None:
-            """Keep the established positional constructor and validate fields with Pydantic."""
+            """Supply all seven fields in wire order, by name, or a combination of both."""
             if len(args) > len(NAMES):
                 raise TypeError(f"EntityType takes at most {len(NAMES)} positional arguments")
             values = dict(data)
@@ -229,6 +271,7 @@ class EntityType(BaseModel):
                 _raise_entity_validation_error(exc)
 
     def as_tuple(self) -> tuple[EntityFieldCode, ...]:
+        """Return the seven numeric fields in DIS wire order."""
         return (
             self.kind,
             self.domain,
@@ -240,6 +283,7 @@ class EntityType(BaseModel):
         )
 
     def get_kind(self) -> EntityKind | None:
+        """Return the built-in kind for this code, or None if unknown."""
         return create_entity_kind_from_number(self.kind)
 
     def get_domain(self) -> EntityDomain | None:
@@ -247,12 +291,15 @@ class EntityType(BaseModel):
         return create_entity_domain_from_number(self.domain)
 
     def __str__(self) -> str:
+        """Format all seven fields in dotted decimal notation."""
         return ".".join(str(value) for value in self.as_tuple())
 
     def to_string(self) -> str:
+        """Format the complete code as seven dotted decimal fields."""
         return str(self)
 
     def to_key(self, *, signed: bool = True) -> EntityKey:
+        """Pack all fields into a 64-bit key, signed by default."""
         return _pack_key(self.as_tuple(), signed=signed)
 
     def to_bytes(self) -> bytes:
@@ -261,10 +308,12 @@ class EntityType(BaseModel):
 
     @classmethod
     def from_string(cls, enum_string: str, separator: str = ".") -> EntityType:
+        """Parse seven decimal fields separated by the supplied delimiter."""
         return cls(*decimal_fields(enum_string, prefix=False, separator=separator))
 
     @classmethod
     def from_key(cls, key: int) -> EntityType:
+        """Unpack a signed or unsigned 64-bit key, rejecting out-of-range values."""
         if not _is_integer(key):
             raise SisoRef010TypeError(
                 "Key must be an integer, not a boolean",
@@ -281,6 +330,7 @@ class EntityType(BaseModel):
 
     @classmethod
     def from_bytes(cls, value: bytes | bytearray | memoryview) -> EntityType:
+        """Decode exactly eight bytes in network byte order."""
         if not isinstance(cast(object, value), (bytes, bytearray, memoryview)):
             raise SisoRef010TypeError(
                 "Use bytes, bytearray or memoryview for the eight wire bytes.",
@@ -303,19 +353,40 @@ class EntityType(BaseModel):
 class EntityTypePrefix(BaseModel):
     """A validated, contiguous prefix of the seven DIS entity fields."""
 
-    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid", strict=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(
+        frozen=True, extra="forbid", validate_default=True, strict=True
+    )
 
-    kind: Annotated[KindCode | None, Field(ge=0, le=LIMITS[0])] = None
-    domain: Annotated[DomainCode | None, Field(ge=0, le=LIMITS[1])] = None
-    country: Annotated[CountryCode | None, Field(ge=0, le=LIMITS[2])] = None
-    category: Annotated[CategoryCode | None, Field(ge=0, le=LIMITS[3])] = None
-    subcategory: Annotated[SubcategoryCode | None, Field(ge=0, le=LIMITS[4])] = None
-    specific: Annotated[SpecificCode | None, Field(ge=0, le=LIMITS[5])] = None
-    extra: Annotated[ExtraCode | None, Field(ge=0, le=LIMITS[6])] = None
+    kind: Annotated[
+        KindCode | None,
+        Field(ge=0, le=LIMITS[0], description="Entity kind code at the root of the hierarchy."),
+    ] = None
+    domain: Annotated[
+        DomainCode | None, Field(ge=0, le=LIMITS[1], description="Domain code within the selected kind.")
+    ] = None
+    country: Annotated[
+        CountryCode | None, Field(ge=0, le=LIMITS[2], description="Country code for this entity branch.")
+    ] = None
+    category: Annotated[
+        CategoryCode | None,
+        Field(ge=0, le=LIMITS[3], description="Category code within the kind, domain and country."),
+    ] = None
+    subcategory: Annotated[
+        SubcategoryCode | None,
+        Field(ge=0, le=LIMITS[4], description="Subcategory code under the selected category."),
+    ] = None
+    specific: Annotated[
+        SpecificCode | None,
+        Field(ge=0, le=LIMITS[5], description="Specific variant within the selected subcategory."),
+    ] = None
+    extra: Annotated[
+        ExtraCode | None,
+        Field(ge=0, le=LIMITS[6], description="Final discriminator within the selected specific variant."),
+    ] = None
 
     if TYPE_CHECKING:
 
-        def __init__(
+        def __init__(  # noqa: D107 - documented on the runtime implementation
             self,
             *,
             kind: int | None = None,
@@ -330,6 +401,7 @@ class EntityTypePrefix(BaseModel):
     else:
 
         def __init__(self, **data: object) -> None:
+            """Supply consecutive fields by name, starting with kind."""
             try:
                 super().__init__(**data)
             except ValidationError as exc:
@@ -345,6 +417,7 @@ class EntityTypePrefix(BaseModel):
 
     @model_validator(mode="after")
     def validate_contiguous_fields(self) -> Self:
+        """Reject supplied fields after the first omitted level."""
         gap = False
         for value in self.as_tuple():
             if value is None:
@@ -354,6 +427,7 @@ class EntityTypePrefix(BaseModel):
         return self
 
     def as_tuple(self) -> tuple[EntityFieldCode | None, ...]:
+        """Return all seven positions with None for omitted fields."""
         return (
             self.kind,
             self.domain,
@@ -366,26 +440,29 @@ class EntityTypePrefix(BaseModel):
 
     @property
     def values(self) -> tuple[EntityFieldCode, ...]:
+        """Supplied codes in hierarchy order, without trailing omissions."""
         return tuple(value for value in self.as_tuple() if value is not None)
 
     @property
     def depth(self) -> int:
+        """Number of supplied fields, including explicit zeros."""
         return len(self.values)
 
     def to_entity(self) -> EntityType:
+        """Complete the entity by filling omitted trailing fields with zeros."""
         return EntityType(*self.values, *((0,) * (7 - self.depth)))
 
     @classmethod
-    def from_values(cls, values: tuple[int, ...]) -> Self:
-        """Build a prefix from an ordered CLI or wire-field sequence."""
+    def from_values(cls, values: Sequence[int]) -> Self:
+        """Validate up to seven consecutive fields starting with the entity kind."""
         if len(values) > len(NAMES):
             raise SisoRef010ValueError(
                 f"an entity prefix can contain at most {len(NAMES)} fields",
                 code="invalid_prefix_length",
                 context={"received": len(values), "maximum": len(NAMES)},
             )
-        # Optional model fields represent omissions. A supplied tuple slot cannot be omitted.
-        if None in cast(tuple[object, ...], values):
+        # Optional model fields represent omissions. A supplied sequence position cannot be omitted.
+        if None in cast(Sequence[object], values):
             raise SisoRef010TypeError(
                 "Omit trailing fields. Use query_entities() to skip earlier fields.",
                 code="invalid_field_type",
@@ -413,18 +490,3 @@ def _raise_entity_validation_error(error: ValidationError) -> NoReturn:
             context={"field": field, "value": value, "minimum": 0, "maximum": maximum},
         ) from error
     raise error
-
-
-__all__ = [
-    "EntityDomain",
-    "EntityKind",
-    "EntityType",
-    "EntityTypePrefix",
-    "create_entity_domain_from_number",
-    "create_entity_domain_from_string",
-    "create_entity_kind_from_number",
-    "create_entity_kind_from_string",
-    "create_key",
-    "get_entity_domain_description",
-    "get_entity_kind_description",
-]

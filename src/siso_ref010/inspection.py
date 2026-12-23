@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, MutableMapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cached_property
-from typing import ClassVar, Literal, TypeAlias, cast
+from typing import Annotated, ClassVar, Literal, TypeAlias, cast
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
@@ -29,15 +29,56 @@ from .models.standard import (
     TableAnnotation,
 )
 
+__all__ = [
+    "DiagnosticSeverity",
+    "EditionAudit",
+    "EditionDiagnostic",
+    "EditionDiagnosticGroup",
+    "EditionDiagnostics",
+    "EditionExampleKind",
+    "EditionIdentity",
+    "EditionIdentityDiagnostics",
+    "EditionIdentityGroup",
+    "EditionInspectionExample",
+    "EditionInspector",
+    "EditionReport",
+    "EditionSearchHit",
+    "EditionSearchResults",
+    "EditionSemanticCheck",
+    "EditionSummary",
+    "EditionTableResults",
+    "EditionUUIDResults",
+    "EditionValidation",
+    "EditionValue",
+    "EditionValueKind",
+    "EditionValueResults",
+    "EntityExplanation",
+    "EntityResolution",
+    "EnumerationTableInfo",
+    "EnumerationValueResolution",
+    "EnumerationValueStatus",
+    "IdentityClassification",
+    "ProvenanceStatus",
+    "ResolutionMatchMode",
+    "ResolutionStatus",
+    "SemanticCheckStatus",
+    "ValidationStatus",
+]
+
+
 _SourceOccurrence: TypeAlias = tuple[str, int | None, str | None]
 
 
 class EditionValueKind(StrEnum):
+    """Source collection to which an inspectable value belongs."""
+
     ENUMERATION = "enumeration"
     ENTITY_TYPE = "entity_type"
 
 
 class ResolutionStatus(StrEnum):
+    """Degree to which an entity code or prefix resolved in the edition."""
+
     EXACT = "exact"
     UNSPECIFIED = "unspecified"
     PARTIAL = "partial"
@@ -46,6 +87,8 @@ class ResolutionStatus(StrEnum):
 
 
 class ResolutionMatchMode(StrEnum):
+    """How a hierarchy row satisfied a requested entity field."""
+
     DIRECT = "direct"
     GENERIC_COUNTRY = "generic_country"
     RANGE = "range"
@@ -53,6 +96,8 @@ class ResolutionMatchMode(StrEnum):
 
 
 class EnumerationValueStatus(StrEnum):
+    """Outcome of selecting a table by UID and matching a code within it."""
+
     TABLE_NOT_FOUND = "table_not_found"
     AMBIGUOUS_TABLE = "ambiguous_table"
     EXACT = "exact"
@@ -62,28 +107,38 @@ class EnumerationValueStatus(StrEnum):
 
 
 class DiagnosticSeverity(StrEnum):
+    """Importance of an observation about a source edition."""
+
     ERROR = "error"
     WARNING = "warning"
     INFO = "info"
 
 
 class ProvenanceStatus(StrEnum):
+    """Evidence available for the integrity of a selected edition."""
+
     BUNDLED_CHECKSUM_VERIFIED = "bundled_checksum_verified"
     UNVERIFIED = "unverified"
 
 
 class ValidationStatus(StrEnum):
+    """Outcome or availability of a source validation step."""
+
     PASSED = "passed"
     NOT_RUN = "not_run"
     UNVERIFIED = "unverified"
 
 
 class SemanticCheckStatus(StrEnum):
+    """Whether a semantic check ran, independent of its finding count."""
+
     CHECKED = "checked"
     NOT_RUN = "not_run"
 
 
 class IdentityClassification(StrEnum):
+    """Distinguish reuse of a source row from duplicate or conflicting identities."""
+
     SOURCE_RECORD_REUSE = "source_record_reuse"
     DUPLICATE_SOURCE_IDENTIFIER = "duplicate_source_identifier"
     CONFLICTING_SOURCE_RECORDS = "conflicting_source_records"
@@ -91,64 +146,113 @@ class IdentityClassification(StrEnum):
 
 
 class _InspectionModel(BaseModel):
-    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid")
+    """Freeze inspection results and validate defaults across report sections."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid", validate_default=True)
 
 
 class EditionIdentityGroup(_InspectionModel):
     """Repeated value identity with source-row and hierarchy-context evidence."""
 
-    key: str
-    uuid: str | None
-    identity_keys: tuple[str, ...]
-    classification: IdentityClassification
-    occurrences: int
-    repeated_uuid_occurrences: int
-    repeated_identity_key_occurrences: int
-    source_record_count: int
-    reference_context_occurrences: int
-    conflict_fields: tuple[str, ...]
-    sample_contexts: tuple[str, ...]
-    message: str
+    key: Annotated[str, Field(description="Grouping key for this repeated identity.")]
+    uuid: Annotated[str | None, Field(description="Source UUID associated with this record, when present.")]
+    identity_keys: Annotated[
+        tuple[str, ...], Field(description="Library identities represented in this group.")
+    ]
+    classification: Annotated[
+        IdentityClassification, Field(description="Explanation for the repeated or conflicting identity.")
+    ]
+    occurrences: Annotated[int, Field(description="Number of value paths represented by this group.")]
+    repeated_uuid_occurrences: Annotated[
+        int, Field(description="UUID occurrences beyond the first for each distinct UUID.")
+    ]
+    repeated_identity_key_occurrences: Annotated[
+        int, Field(description="Library identity occurrences beyond the first for each key.")
+    ]
+    source_record_count: Annotated[
+        int, Field(description="Distinct underlying source records represented in the group.")
+    ]
+    reference_context_occurrences: Annotated[
+        int, Field(description="Occurrences reached through a reference to another table.")
+    ]
+    conflict_fields: Annotated[
+        tuple[str, ...], Field(description="Source fields that disagree across these records.")
+    ]
+    sample_contexts: Annotated[
+        tuple[str, ...], Field(description="Example paths illustrating where this identity occurs.")
+    ]
+    message: Annotated[str, Field(description="Human-readable explanation of the finding.")]
 
 
 class EditionIdentityDiagnostics(_InspectionModel):
     """Counts and grouped evidence for repeated UUID and library identities."""
 
-    checked: bool
-    error: str | None
-    inspected_records: int | None
-    records_with_uuid: int | None
-    distinct_uuid_values: int | None
-    repeated_uuid_occurrences: int | None
-    repeated_uuid_groups: int | None
-    distinct_value_identity_keys: int | None
-    repeated_identity_key_occurrences: int | None
-    source_record_reuse_groups: int | None
-    duplicate_source_identifier_groups: int | None
-    conflicting_source_record_groups: int | None
-    groups: tuple[EditionIdentityGroup, ...]
+    checked: Annotated[bool, Field(description="Whether the identity analysis completed.")]
+    error: Annotated[str | None, Field(description="Reason identity analysis could not complete, if any.")]
+    inspected_records: Annotated[
+        int | None, Field(description="Number of value paths examined for identity conflicts.")
+    ]
+    records_with_uuid: Annotated[int | None, Field(description="Value paths carrying a source UUID.")]
+    distinct_uuid_values: Annotated[
+        int | None, Field(description="Number of unique source UUIDs among the value paths.")
+    ]
+    repeated_uuid_occurrences: Annotated[
+        int | None, Field(description="UUID occurrences beyond the first for each distinct UUID.")
+    ]
+    repeated_uuid_groups: Annotated[
+        int | None, Field(description="Number of UUIDs shared by multiple occurrences.")
+    ]
+    distinct_value_identity_keys: Annotated[
+        int | None, Field(description="Number of unique library identities across value paths.")
+    ]
+    repeated_identity_key_occurrences: Annotated[
+        int | None, Field(description="Library identity occurrences beyond the first for each key.")
+    ]
+    source_record_reuse_groups: Annotated[
+        int | None, Field(description="Groups explained by reuse of a single source record.")
+    ]
+    duplicate_source_identifier_groups: Annotated[
+        int | None, Field(description="Groups sharing an identifier across duplicate records.")
+    ]
+    conflicting_source_record_groups: Annotated[
+        int | None, Field(description="Groups with conflicting definitions in the source.")
+    ]
+    groups: Annotated[
+        tuple[EditionIdentityGroup, ...],
+        Field(description="Grouped evidence for repeated source or library identities."),
+    ]
 
 
 class EditionSemanticCheck(_InspectionModel):
     """Whether a named semantic integrity check ran and how many findings it had."""
 
-    code: str
-    status: SemanticCheckStatus
-    finding_count: int | None
-    description: str
+    code: Annotated[str, Field(description="Stable identifier of the semantic check.")]
+    status: Annotated[SemanticCheckStatus, Field(description="Whether the check ran against this edition.")]
+    finding_count: Annotated[
+        int | None, Field(description="Findings produced by the check, absent if it did not run.")
+    ]
+    description: Annotated[str, Field(description="Integrity condition examined by this check.")]
 
 
 class EnumerationTableInfo(_InspectionModel):
     """Summary for one source enumeration table."""
 
-    uid: int
-    name: str
-    applicability: str | None
-    declared_size_bits: int | None
-    entry_count: int
-    range_count: int
-    source: SourceInfo
-    annotations: tuple[TableAnnotation, ...]
+    uid: Annotated[int, Field(description="Numeric identifier declared by the enumeration table.")]
+    name: Annotated[str, Field(description="Enumeration table name as declared in the source.")]
+    applicability: Annotated[
+        str | None, Field(description="Source expression restricting where the table applies.")
+    ]
+    declared_size_bits: Annotated[
+        int | None, Field(description="Width of a value in bits, if specified by the table.")
+    ]
+    entry_count: Annotated[int, Field(description="Number of entries represented in the table.")]
+    range_count: Annotated[int, Field(description="Number of entries that declare an interval of codes.")]
+    source: Annotated[
+        SourceInfo, Field(description="Attributes and annotations preserved from the source element.")
+    ]
+    annotations: Annotated[
+        tuple[TableAnnotation, ...], Field(description="Descriptions and headers attached to the table.")
+    ]
 
     @property
     def declared_size(self) -> int | None:
@@ -159,25 +263,48 @@ class EnumerationTableInfo(_InspectionModel):
 class EditionValue(_InspectionModel):
     """One source value with its edition, table, hierarchy, and XML metadata."""
 
-    kind: EditionValueKind
-    tag: str
-    value: int | None
-    value_min: int | None
-    value_max: int | None
-    description: str | None
-    table_uid: int | None
-    table_name: str | None
-    applicability: str | None
-    hierarchy_codes: tuple[int, ...]
-    path: tuple[str, ...]
-    uuid: str | None
-    status: str | None
-    deprecated: bool
-    footnote: str | None
-    source: SourceInfo
-    table_source: SourceInfo | None = None
-    table_annotations: tuple[TableAnnotation, ...] = ()
-    reference_source: SourceInfo | None = None
+    kind: Annotated[
+        EditionValueKind, Field(description="Whether this row describes an entity or an enumeration.")
+    ]
+    tag: Annotated[str, Field(description="Local XML name of the source element.")]
+    value: Annotated[
+        int | None, Field(description="Scalar code, absent for ranges and records without a single code.")
+    ]
+    value_min: Annotated[int | None, Field(description="Inclusive lower bound of a source range.")]
+    value_max: Annotated[int | None, Field(description="Inclusive upper bound of a source range.")]
+    description: Annotated[
+        str | None, Field(description="Label supplied by the source record, when available.")
+    ]
+    table_uid: Annotated[int | None, Field(description="UID of the source enumeration table.")]
+    table_name: Annotated[
+        str | None, Field(description="Name of the associated source table, when available.")
+    ]
+    applicability: Annotated[
+        str | None, Field(description="Source expression restricting where the table applies.")
+    ]
+    hierarchy_codes: Annotated[
+        tuple[int, ...], Field(description="Numeric path to this entity, empty for enumeration values.")
+    ]
+    path: Annotated[
+        tuple[str, ...], Field(description="Labels tracing this value through its source hierarchy.")
+    ]
+    uuid: Annotated[str | None, Field(description="Source UUID associated with this record, when present.")]
+    status: Annotated[str | None, Field(description="Lifecycle status reported in the source, when present.")]
+    deprecated: Annotated[bool, Field(description="Whether the source marks this value deprecated.")]
+    footnote: Annotated[str | None, Field(description="Note attached to this source record.")]
+    source: Annotated[
+        SourceInfo, Field(description="Attributes and annotations preserved from the source element.")
+    ]
+    table_source: Annotated[
+        SourceInfo | None, Field(description="Source metadata of the enclosing enumeration table.")
+    ] = None
+    table_annotations: Annotated[
+        tuple[TableAnnotation, ...],
+        Field(description="Descriptions and headers from the enclosing enumeration table."),
+    ] = ()
+    reference_source: Annotated[
+        SourceInfo | None, Field(description="Source metadata of the cross-reference used to reach this row.")
+    ] = None
 
     @property
     def entity(self) -> EntityType | EntityTypePrefix | None:
@@ -202,24 +329,47 @@ class EditionValue(_InspectionModel):
 class EditionSearchHit(EditionValue):
     """A matched value with the fields that caused it to match."""
 
-    matched_fields: tuple[str, ...]
+    matched_fields: Annotated[
+        tuple[str, ...], Field(description="Record fields that matched the search text.")
+    ]
 
 
 class EntityResolution(_InspectionModel):
     """Resolution outcome for a full entity code or contiguous field prefix."""
 
-    code: str
-    requested_fields: tuple[int, ...] = Field(default=(), exclude=True, repr=False)
-    status: ResolutionStatus
-    requested_depth: int
-    matched_depth: int
-    is_prefix: bool
-    resolution_description: str
-    matched_path: tuple[EditionValue, ...]
-    match_modes: tuple[ResolutionMatchMode, ...]
-    unspecified_components: tuple[str, ...]
-    unresolved_components: tuple[str, ...]
-    ambiguous_candidates: tuple[EditionValue, ...] = ()
+    code: Annotated[str, Field(description="Requested entity fields formatted as a dotted code.")]
+    requested_fields: Annotated[
+        tuple[int, ...],
+        Field(
+            exclude=True,
+            repr=False,
+            description="Original numeric fields retained without padding missing levels.",
+        ),
+    ] = ()
+    status: Annotated[ResolutionStatus, Field(description="How completely the requested path resolved.")]
+    requested_depth: Annotated[int, Field(description="Number of entity fields supplied by the caller.")]
+    matched_depth: Annotated[int, Field(description="Number of hierarchy levels matched in this edition.")]
+    is_prefix: Annotated[bool, Field(description="Whether a shorter request matched every supplied field.")]
+    resolution_description: Annotated[
+        str, Field(description="Explanation of the outcome and any unmatched fields.")
+    ]
+    matched_path: Annotated[
+        tuple[EditionValue, ...],
+        Field(description="Source rows along the resolved part of the entity hierarchy."),
+    ]
+    match_modes: Annotated[
+        tuple[ResolutionMatchMode, ...], Field(description="How each matching row was selected.")
+    ]
+    unspecified_components: Annotated[
+        tuple[str, ...], Field(description="Supplied components treated as unspecified by the resolver.")
+    ]
+    unresolved_components: Annotated[
+        tuple[str, ...], Field(description="Supplied components the resolver could not match.")
+    ]
+    ambiguous_candidates: Annotated[
+        tuple[EditionValue, ...],
+        Field(description="Competing source rows where a unique path could not be selected."),
+    ] = ()
 
     @property
     def entity(self) -> EntityType | EntityTypePrefix:
@@ -228,6 +378,7 @@ class EntityResolution(_InspectionModel):
 
     @property
     def is_exact(self) -> bool:
+        """Whether the supplied entity fields resolved exactly."""
         return self.status is ResolutionStatus.EXACT
 
     @computed_field
@@ -254,19 +405,31 @@ class EntityResolution(_InspectionModel):
 class EnumerationValueResolution(_InspectionModel):
     """Resolve a value while keeping table identity and value ambiguity separate."""
 
-    table_uid: int
-    value: int
-    status: EnumerationValueStatus
-    table: EnumerationTableInfo | None
-    tables: tuple[EnumerationTableInfo, ...]
-    matches: tuple[EditionValue, ...]
+    table_uid: Annotated[int, Field(description="UID of the source enumeration table.")]
+    value: Annotated[int, Field(description="Numeric code looked up in the requested table.")]
+    status: Annotated[
+        EnumerationValueStatus, Field(description="Outcome of table selection and scalar or range matching.")
+    ]
+    table: Annotated[
+        EnumerationTableInfo | None,
+        Field(description="Unique matching table, absent if the UID is missing or ambiguous."),
+    ]
+    tables: Annotated[
+        tuple[EnumerationTableInfo, ...], Field(description="Matching table definitions in source order.")
+    ]
+    matches: Annotated[
+        tuple[EditionValue, ...],
+        Field(description="Source rows whose scalar value or interval includes the requested code."),
+    ]
 
     @property
     def is_exact(self) -> bool:
+        """Whether a single scalar row matched the requested code exactly."""
         return self.status is EnumerationValueStatus.EXACT
 
     @property
     def match(self) -> EditionValue | None:
+        """Return the unique scalar or range match, or None for other outcomes."""
         if (
             self.status in (EnumerationValueStatus.EXACT, EnumerationValueStatus.RANGE)
             and len(self.matches) == 1
@@ -276,6 +439,8 @@ class EnumerationValueResolution(_InspectionModel):
 
 
 class EditionExampleKind(StrEnum):
+    """Lookup operation illustrated by an inspection example."""
+
     ENUMERATION_TABLE = "enumeration_table"
     ENUMERATION_VALUE = "enumeration_value"
     ENTITY_RESOLUTION = "entity_resolution"
@@ -284,31 +449,50 @@ class EditionExampleKind(StrEnum):
 class EditionInspectionExample(_InspectionModel):
     """A reproducible query and its typed result for one edition report."""
 
-    kind: EditionExampleKind
-    query: str
-    label: str
-    status: str | None
-    result: EnumerationTableInfo | EnumerationValueResolution | EntityResolution
+    kind: Annotated[EditionExampleKind, Field(description="Operation demonstrated by this example.")]
+    query: Annotated[str, Field(description="Lookup input that reproduces this example.")]
+    label: Annotated[str, Field(description="Purpose of the example in the edition report.")]
+    status: Annotated[str | None, Field(description="Lookup outcome for examples that resolve a value.")]
+    result: Annotated[
+        EnumerationTableInfo | EnumerationValueResolution | EntityResolution,
+        Field(description="Typed output obtained by running the example query."),
+    ]
 
 
 class EditionSummary(_InspectionModel):
     """Counts and identity for the parsed standard and its inspectable values."""
 
-    title: str
-    date: str
-    namespace: str | None
-    enumeration_tables: int
-    enumeration_values: int
-    enumeration_ranges: int
-    entity_values: int
-    entity_levels: dict[str, int]
-    unclassified_entity_rows: int
-    deprecated_values: int
-    records_with_uuid: int
-    distinct_uuid_values: int
-    distinct_value_identities: int
-    attached_reference_records: int
-    change_request_entries: int
+    title: Annotated[str, Field(description="Edition title declared by the source.")]
+    date: Annotated[str, Field(description="Publication date declared by the source.")]
+    namespace: Annotated[
+        str | None, Field(description="XML namespace of the source document, when declared.")
+    ]
+    enumeration_tables: Annotated[
+        int, Field(description="Number of enumeration table definitions in the edition.")
+    ]
+    enumeration_values: Annotated[int, Field(description="Number of inspectable enumeration value records.")]
+    enumeration_ranges: Annotated[
+        int, Field(description="Number of enumeration records representing code intervals.")
+    ]
+    entity_values: Annotated[int, Field(description="Number of inspectable entity value paths.")]
+    entity_levels: Annotated[
+        dict[str, int], Field(description="Entity value counts grouped by hierarchy level.")
+    ]
+    unclassified_entity_rows: Annotated[
+        int, Field(description="Entity rows that could not be attributed to a hierarchy level.")
+    ]
+    deprecated_values: Annotated[int, Field(description="Value paths marked deprecated by the source.")]
+    records_with_uuid: Annotated[int, Field(description="Value paths carrying a source UUID.")]
+    distinct_uuid_values: Annotated[
+        int, Field(description="Number of unique source UUIDs among the value paths.")
+    ]
+    distinct_value_identities: Annotated[
+        int, Field(description="Number of unique library identities across value paths.")
+    ]
+    attached_reference_records: Annotated[
+        int, Field(description="Records carrying metadata from a cross-reference.")
+    ]
+    change_request_entries: Annotated[int, Field(description="Number of recorded change request intervals.")]
 
     @computed_field
     @property
@@ -347,99 +531,131 @@ class EditionSummary(_InspectionModel):
 class EditionSearchResults(_InspectionModel):
     """Edition-scoped value search with total and bounded hits."""
 
-    title: str
-    date: str
-    query: str
-    total: int
-    hits: tuple[EditionSearchHit, ...]
-    limit: int | None
-    offset: int
+    title: Annotated[str, Field(description="Edition title declared by the source.")]
+    date: Annotated[str, Field(description="Publication date declared by the source.")]
+    query: Annotated[str, Field(description="Search text used to select matching records.")]
+    total: Annotated[int, Field(description="Number of matches before pagination or limiting.")]
+    hits: Annotated[
+        tuple[EditionSearchHit, ...], Field(description="Matching records included in this response.")
+    ]
+    limit: Annotated[
+        int | None, Field(description="Maximum records requested, or null for an unbounded result.")
+    ]
+    offset: Annotated[int, Field(description="Number of matching records skipped before this page.")]
 
     @computed_field
     @property
     def returned(self) -> int:
+        """Number of search hits included in this response."""
         return len(self.hits)
 
     @computed_field
     @property
     def truncated(self) -> bool:
+        """Whether more search hits remain after this result."""
         return self.offset + len(self.hits) < self.total
 
 
 class EditionTableResults(_InspectionModel):
     """Edition-scoped enumeration table listing."""
 
-    title: str
-    date: str
-    query: str | None
-    total: int
-    tables: tuple[EnumerationTableInfo, ...]
-    limit: int | None
+    title: Annotated[str, Field(description="Edition title declared by the source.")]
+    date: Annotated[str, Field(description="Publication date declared by the source.")]
+    query: Annotated[str | None, Field(description="Search text used to select matching records.")]
+    total: Annotated[int, Field(description="Number of matches before pagination or limiting.")]
+    tables: Annotated[
+        tuple[EnumerationTableInfo, ...], Field(description="Matching table definitions in source order.")
+    ]
+    limit: Annotated[
+        int | None, Field(description="Maximum records requested, or null for an unbounded result.")
+    ]
 
     @computed_field
     @property
     def returned(self) -> int:
+        """Number of matching tables included in this response."""
         return len(self.tables)
 
     @computed_field
     @property
     def truncated(self) -> bool:
+        """Whether more matching tables remain after this result."""
         return self.returned < self.total
 
 
 class EditionValueResults(_InspectionModel):
     """Edition-scoped value listing with explicit filters and limit."""
 
-    title: str
-    date: str
-    kind: EditionValueKind | None
-    table_uid: int | None
-    status: str | None
-    deprecated: bool | None
-    total: int
-    values: tuple[EditionValue, ...]
-    limit: int | None
+    title: Annotated[str, Field(description="Edition title declared by the source.")]
+    date: Annotated[str, Field(description="Publication date declared by the source.")]
+    kind: Annotated[
+        EditionValueKind | None, Field(description="Filter restricting the result to one source record kind.")
+    ]
+    table_uid: Annotated[
+        int | None, Field(description="Filter restricting the result to one enumeration table UID.")
+    ]
+    status: Annotated[str | None, Field(description="Source lifecycle status used to filter the results.")]
+    deprecated: Annotated[
+        bool | None, Field(description="Deprecation filter, absent when both states are included.")
+    ]
+    total: Annotated[int, Field(description="Number of matches before pagination or limiting.")]
+    values: Annotated[
+        tuple[EditionValue, ...], Field(description="Matching source records included in this response.")
+    ]
+    limit: Annotated[
+        int | None, Field(description="Maximum records requested, or null for an unbounded result.")
+    ]
 
     @computed_field
     @property
     def returned(self) -> int:
+        """Number of matching values included in this response."""
         return len(self.values)
 
     @computed_field
     @property
     def truncated(self) -> bool:
+        """Whether more matching values remain after this result."""
         return len(self.values) < self.total
 
 
 class EditionUUIDResults(_InspectionModel):
     """Edition-scoped matches for one source UUID."""
 
-    title: str
-    date: str
-    uuid: str
-    total: int
-    values: tuple[EditionValue, ...]
-    limit: int | None
+    title: Annotated[str, Field(description="Edition title declared by the source.")]
+    date: Annotated[str, Field(description="Publication date declared by the source.")]
+    uuid: Annotated[str, Field(description="Source UUID requested by the caller.")]
+    total: Annotated[int, Field(description="Number of matches before pagination or limiting.")]
+    values: Annotated[
+        tuple[EditionValue, ...], Field(description="Matching source records included in this response.")
+    ]
+    limit: Annotated[
+        int | None, Field(description="Maximum records requested, or null for an unbounded result.")
+    ]
 
     @computed_field
     @property
     def returned(self) -> int:
+        """Number of matching UUID records included in this response."""
         return len(self.values)
 
     @computed_field
     @property
     def truncated(self) -> bool:
+        """Whether more matching UUID records remain after this result."""
         return self.returned < self.total
 
 
 class EntityExplanation(_InspectionModel):
     """Source rows that define the hierarchy path for one entity code."""
 
-    entity: str
-    description: str
-    qualified_description: str
-    path: tuple[EditionValue, ...]
-    resolution: EntityResolution
+    entity: Annotated[str, Field(description="Dotted entity code or prefix being explained.")]
+    description: Annotated[str, Field(description="Catalog label selected for the requested path.")]
+    qualified_description: Annotated[str, Field(description="Catalog labels joined in hierarchy order.")]
+    path: Annotated[tuple[EditionValue, ...], Field(description="Source rows supporting the explanation.")]
+    resolution: Annotated[
+        EntityResolution, Field(description="Detailed outcome including any unresolved fields.")
+    ]
 
     @property
     def typed_entity(self) -> EntityType | EntityTypePrefix:
@@ -450,94 +666,155 @@ class EntityExplanation(_InspectionModel):
 class EditionDiagnostic(_InspectionModel):
     """One source-integrity or metadata observation."""
 
-    code: str
-    severity: DiagnosticSeverity
-    message: str
-    location: str
-    table_uid: int | None = None
-    table_name: str | None = None
+    code: Annotated[str, Field(description="Machine-readable identifier for this diagnostic.")]
+    severity: Annotated[
+        DiagnosticSeverity, Field(description="Importance assigned to this integrity finding.")
+    ]
+    message: Annotated[str, Field(description="Human-readable explanation of the finding.")]
+    location: Annotated[str, Field(description="Source path identifying the affected element.")]
+    table_uid: Annotated[int | None, Field(description="UID of the source enumeration table.")] = None
+    table_name: Annotated[
+        str | None, Field(description="Name of the associated source table, when available.")
+    ] = None
 
 
 class EditionDiagnosticGroup(_InspectionModel):
     """Compact aggregate for one severity, diagnostic code, and source table."""
 
-    code: str
-    severity: DiagnosticSeverity
-    table_uid: int | None
-    table_name: str | None
-    count: int
-    message: str
-    sample_locations: tuple[str, ...]
+    code: Annotated[str, Field(description="Machine-readable identifier for this diagnostic.")]
+    severity: Annotated[
+        DiagnosticSeverity, Field(description="Importance assigned to this integrity finding.")
+    ]
+    table_uid: Annotated[int | None, Field(description="UID of the source enumeration table.")]
+    table_name: Annotated[
+        str | None, Field(description="Name of the associated source table, when available.")
+    ]
+    count: Annotated[int, Field(description="Number of findings represented by this group.")]
+    message: Annotated[str, Field(description="Human-readable explanation of the finding.")]
+    sample_locations: Annotated[tuple[str, ...], Field(description="Example source paths with this finding.")]
 
 
 class EditionDiagnostics(_InspectionModel):
     """Edition diagnostics with aggregate counts and a bounded finding page."""
 
-    title: str
-    date: str
-    total: int
-    counts: dict[str, int]
-    severity_counts: dict[str, int]
-    groups: tuple[EditionDiagnosticGroup, ...]
-    findings: tuple[EditionDiagnostic, ...]
-    limit: int | None
-    offset: int
+    title: Annotated[str, Field(description="Edition title declared by the source.")]
+    date: Annotated[str, Field(description="Publication date declared by the source.")]
+    total: Annotated[int, Field(description="Number of matches before pagination or limiting.")]
+    counts: Annotated[
+        dict[str, int], Field(description="Total findings grouped by diagnostic code across all pages.")
+    ]
+    severity_counts: Annotated[
+        dict[str, int], Field(description="Total findings grouped by severity across all pages.")
+    ]
+    groups: Annotated[
+        tuple[EditionDiagnosticGroup, ...], Field(description="Findings grouped by code, severity and table.")
+    ]
+    findings: Annotated[
+        tuple[EditionDiagnostic, ...], Field(description="Individual findings included in this page.")
+    ]
+    limit: Annotated[
+        int | None, Field(description="Maximum records requested, or null for an unbounded result.")
+    ]
+    offset: Annotated[int, Field(description="Number of matching records skipped before this page.")]
 
     @computed_field
     @property
     def returned(self) -> int:
+        """Number of findings included in this response."""
         return len(self.findings)
 
     @computed_field
     @property
     def truncated(self) -> bool:
+        """Whether more findings remain after this result."""
         return self.offset + self.returned < self.total
 
 
 class EditionIdentity(_InspectionModel):
     """Source identity and integrity metadata for one parsed edition."""
 
-    title: str
-    date: str
-    namespace: str | None
-    source_sha256: str | None
-    source_evidence_registry: str | None = None
-    provenance_status: ProvenanceStatus
-    edition_number: int | None = None
-    package_version: str
+    title: Annotated[str, Field(description="Edition title declared by the source.")]
+    date: Annotated[str, Field(description="Publication date declared by the source.")]
+    namespace: Annotated[
+        str | None, Field(description="XML namespace of the source document, when declared.")
+    ]
+    source_sha256: Annotated[
+        str | None, Field(description="SHA-256 digest of the original XML bytes, when available.")
+    ]
+    source_evidence_registry: Annotated[
+        str | None, Field(description="Location of the source evidence record, when available.")
+    ] = None
+    provenance_status: Annotated[
+        ProvenanceStatus, Field(description="Level of verification established for the source.")
+    ]
+    edition_number: Annotated[int | None, Field(description="Bundled edition identifier, if known.")] = None
+    package_version: Annotated[str, Field(description="Toolkit version that inspected this edition.")]
 
 
 class EditionValidation(_InspectionModel):
     """Scope-labeled validation and provenance results for one parsed source."""
 
-    xml_well_formedness: ValidationStatus
-    typed_model_validation: ValidationStatus
-    xsd_validation: ValidationStatus
-    bundled_integrity: ProvenanceStatus
-    publisher_provenance: ValidationStatus
-    typed_model_scope: str
-    semantic_checks: tuple[EditionSemanticCheck, ...]
+    xml_well_formedness: Annotated[ValidationStatus, Field(description="Outcome of parsing the source XML.")]
+    typed_model_validation: Annotated[
+        ValidationStatus, Field(description="Outcome of validation against the toolkit data model.")
+    ]
+    xsd_validation: Annotated[
+        ValidationStatus, Field(description="Whether the source was validated against the XML schema.")
+    ]
+    bundled_integrity: Annotated[
+        ProvenanceStatus, Field(description="Verification status of the bundled snapshot digest.")
+    ]
+    publisher_provenance: Annotated[
+        ValidationStatus, Field(description="Whether the source was verified against publisher evidence.")
+    ]
+    typed_model_scope: Annotated[str, Field(description="Portion of the source covered by typed validation.")]
+    semantic_checks: Annotated[
+        tuple[EditionSemanticCheck, ...],
+        Field(description="Integrity checks and finding counts for this edition."),
+    ]
 
 
 class EditionAudit(_InspectionModel):
     """Optional full table inventory and individual diagnostic findings."""
 
-    enumeration_tables: tuple[EnumerationTableInfo, ...]
-    diagnostics: EditionDiagnostics
+    enumeration_tables: Annotated[
+        tuple[EnumerationTableInfo, ...],
+        Field(description="Full inventory of enumeration table definitions."),
+    ]
+    diagnostics: Annotated[
+        EditionDiagnostics, Field(description="Source integrity findings and aggregate counts.")
+    ]
 
 
 class EditionReport(_InspectionModel):
     """Concise, typed overview of one edition and its diagnostics."""
 
-    identity: EditionIdentity
-    validation: EditionValidation
-    summary: EditionSummary | None
-    summary_error: str | None
-    diagnostics: EditionDiagnostics
-    identity_diagnostics: EditionIdentityDiagnostics
-    examples: tuple[EditionInspectionExample, ...]
-    audit: EditionAudit | None = None
-    report_schema_version: Literal[1]
+    identity: Annotated[EditionIdentity, Field(description="Edition and source provenance details.")]
+    validation: Annotated[
+        EditionValidation, Field(description="Outcomes and scope of checks applied to this source.")
+    ]
+    summary: Annotated[
+        EditionSummary | None, Field(description="Edition statistics, absent if collection failed.")
+    ]
+    summary_error: Annotated[
+        str | None, Field(description="Reason the edition statistics could not be computed, if any.")
+    ]
+    diagnostics: Annotated[
+        EditionDiagnostics, Field(description="Source integrity findings and aggregate counts.")
+    ]
+    identity_diagnostics: Annotated[
+        EditionIdentityDiagnostics, Field(description="Evidence for repeated UUIDs and value identities.")
+    ]
+    examples: Annotated[
+        tuple[EditionInspectionExample, ...],
+        Field(description="Reproducible lookups illustrating this edition."),
+    ]
+    audit: Annotated[
+        EditionAudit | None, Field(description="Full table and finding details, when requested.")
+    ] = None
+    report_schema_version: Annotated[
+        Literal[1], Field(description="Version of the edition inspection report schema.")
+    ]
 
 
 def _value_key(value: int | None, minimum: int | None, maximum: int | None) -> str:
@@ -590,14 +867,14 @@ def _entry_has_value(entry: ReferenceEntry) -> bool:
     return entry.value is not None or (entry.value_min is not None and entry.value_max is not None)
 
 
-def _walk_reference_entries(entries: tuple[ReferenceEntry, ...]) -> Iterator[ReferenceEntry]:
+def _walk_reference_entries(entries: Iterable[ReferenceEntry]) -> Iterator[ReferenceEntry]:
     for entry in entries:
         yield entry
         yield from _walk_reference_entries(entry.children)
 
 
 def _walk_entries_with_location(
-    entries: tuple[ReferenceEntry, ...], parent: str
+    entries: Iterable[ReferenceEntry], parent: str
 ) -> Iterator[tuple[ReferenceEntry, str]]:
     for index, entry in enumerate(entries):
         identity = (
@@ -623,7 +900,7 @@ def _entry_numeric_values(entry: ReferenceEntry) -> Iterable[int]:
 def _walk_table_entries(
     table: EnumerationTable,
     entry: ReferenceEntry,
-    parents: tuple[str, ...] = (),
+    parents: Iterable[str] = (),
 ) -> Iterator[EditionValue]:
     label = entry.description or f"<{entry.tag}>"
     path = (*parents, label)
@@ -641,9 +918,9 @@ def _walk_table_entries(
 def _walk_entity_records(
     enumerations_by_uid: EnumerationTableIndex,
     entry: ReferenceEntry,
-    parents: tuple[int, ...],
-    parent_path: tuple[str, ...],
-    target: tuple[int, ...] | None = None,
+    parents: Sequence[int],
+    parent_path: Sequence[str],
+    target: Sequence[int] | None = None,
 ) -> Iterator[
     tuple[ReferenceEntry, tuple[int, ...], tuple[str, ...], EnumerationTable | None, SourceInfo | None]
 ]:
@@ -660,7 +937,7 @@ def _walk_entity_records(
                     continue
                 label = row.description or f"<{row.tag}>"
                 if _entry_has_value(row):
-                    codes = (*parents, row.value) if row.value is not None else parents
+                    codes = (*parents, row.value) if row.value is not None else tuple(parents)
                     yield row, codes, (*parent_path, label), table, entry.source
                 for value in (selected,) if selected is not None else _entry_numeric_values(row):
                     for child in entry.children:
@@ -673,7 +950,7 @@ def _walk_entity_records(
     label = entry.description or f"<{entry.tag}>"
     path = (*parent_path, label)
     if _entry_has_value(entry):
-        codes = (*parents, entry.value) if entry.value is not None else parents
+        codes = (*parents, entry.value) if entry.value is not None else tuple(parents)
         yield entry, codes, path, None, None
     for value in (selected,) if selected is not None else _entry_numeric_values(entry):
         for child in entry.children:
@@ -683,9 +960,9 @@ def _walk_entity_records(
 def _walk_entity_entries(
     enumerations_by_uid: EnumerationTableIndex,
     entry: ReferenceEntry,
-    parents: tuple[int, ...],
-    parent_path: tuple[str, ...],
-    target: tuple[int, ...] | None = None,
+    parents: Sequence[int],
+    parent_path: Sequence[str],
+    target: Sequence[int] | None = None,
 ) -> Iterator[EditionValue]:
     for row, codes, path, table, reference_source in _walk_entity_records(
         enumerations_by_uid, entry, parents, parent_path, target
@@ -715,16 +992,19 @@ class EditionInspector:
         provenance_status: ProvenanceStatus | str = ProvenanceStatus.UNVERIFIED,
         edition_number: int | None = None,
     ) -> None:
+        """Inspect a parsed standard with its known provenance and optional edition number."""
         self.standard = standard
         self.provenance_status = ProvenanceStatus(provenance_status)
         self.edition_number = edition_number
 
     @property
     def title(self) -> str:
+        """Source title, empty when the source omits it."""
         return self.standard.title
 
     @property
     def date(self) -> str:
+        """Publication date as text, empty when the source omits it."""
         return self.standard.date.isoformat() if self.standard.date is not None else ""
 
     def enumeration_tables(self, query: str | None = None) -> tuple[EnumerationTableInfo, ...]:
@@ -955,8 +1235,8 @@ class EditionInspector:
         return self.standard.enumeration_uid_index
 
     def entity_path(self, entity_fields: EntityInput) -> tuple[EditionValue, ...]:
-        """Visit only source branches matching the requested hierarchy."""
-        if isinstance(entity_fields, tuple) and any(isinstance(value, bool) for value in entity_fields):
+        """Return matching source rows for four to seven ordered entity fields."""
+        if isinstance(entity_fields, Sequence) and any(isinstance(value, bool) for value in entity_fields):
             raise SisoRef010TypeError(
                 "entity_fields must contain integers, not booleans", code="invalid_field_type"
             )
@@ -1329,7 +1609,7 @@ class EditionInspector:
             _check_overlaps(branch.categories, branch_location, add)
 
         def common_table_context(
-            occurrences: list[_SourceOccurrence],
+            occurrences: Iterable[_SourceOccurrence],
         ) -> tuple[int | None, str | None]:
             contexts = {(uid, name) for _, uid, name in occurrences}
             table_uids = {uid for uid, _ in contexts}
@@ -1794,7 +2074,7 @@ def _source_record_signature(value: EditionValue) -> _SourceRecordSignature:
 
 def _identity_group(
     key: str,
-    rows: list[EditionValue],
+    rows: Sequence[EditionValue],
     *,
     uuid: str | None,
 ) -> EditionIdentityGroup:
@@ -1928,8 +2208,8 @@ def _resolution_description(
     *,
     requested_depth: int,
     matched_depth: int,
-    unspecified: tuple[str, ...],
-    unresolved: tuple[str, ...],
+    unspecified: Sequence[str],
+    unresolved: Sequence[str],
     ambiguous_count: int,
 ) -> str:
     if status is ResolutionStatus.EXACT:
@@ -1977,7 +2257,7 @@ def _validate_nonnegative_integer(value: int, label: str) -> None:
 
 
 def _collect_source_uuid(
-    locations: dict[str, list[tuple[str, int | None, str | None]]],
+    locations: MutableMapping[str, list[_SourceOccurrence]],
     source: SourceInfo,
     location: str,
     table_uid: int | None = None,
@@ -1989,7 +2269,7 @@ def _collect_source_uuid(
 
 
 def _collect_source_uid(
-    locations: dict[str, list[tuple[str, int | None, str | None]]],
+    locations: MutableMapping[str, list[_SourceOccurrence]],
     source: SourceInfo,
     location: str,
     table_uid: int | None = None,
@@ -2001,7 +2281,7 @@ def _collect_source_uid(
 
 
 def _check_overlaps(
-    entries: tuple[ReferenceEntry, ...],
+    entries: Iterable[ReferenceEntry],
     parent: str,
     add: Callable[..., None],
     *,
@@ -2167,40 +2447,3 @@ def _entity_depth(value: EditionValue) -> int:
     if value.value is None and value.value_min is not None:
         return len(value.hierarchy_codes) + 1
     return len(value.hierarchy_codes)
-
-
-__all__ = [
-    "DiagnosticSeverity",
-    "EditionAudit",
-    "EditionDiagnostic",
-    "EditionDiagnosticGroup",
-    "EditionDiagnostics",
-    "EditionExampleKind",
-    "EditionIdentity",
-    "EditionIdentityDiagnostics",
-    "EditionIdentityGroup",
-    "EditionInspectionExample",
-    "EditionInspector",
-    "EditionReport",
-    "EditionSearchHit",
-    "EditionSearchResults",
-    "EditionSemanticCheck",
-    "EditionSummary",
-    "EditionTableResults",
-    "EditionUUIDResults",
-    "EditionValidation",
-    "EditionValue",
-    "EditionValueKind",
-    "EditionValueResults",
-    "EntityExplanation",
-    "EntityResolution",
-    "EnumerationTableInfo",
-    "EnumerationValueResolution",
-    "EnumerationValueStatus",
-    "IdentityClassification",
-    "ProvenanceStatus",
-    "ResolutionMatchMode",
-    "ResolutionStatus",
-    "SemanticCheckStatus",
-    "ValidationStatus",
-]

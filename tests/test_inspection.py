@@ -45,6 +45,14 @@ def _inspector_api() -> SisoRef010API:
     return SisoRef010API(ReferenceCatalog(standard))
 
 
+def test_entity_lookups_accept_ordered_field_sequences() -> None:
+    inspector = _inspector_api().inspector
+    fields = [1, 1, 153, 2, 4, 5, 9]
+    assert EntityTypePrefix.from_values(fields).values == tuple(fields)
+    assert inspector.entity_path(fields) == inspector.entity_path(tuple(fields))
+    assert inspector.resolve_entity(fields) == inspector.resolve_entity(tuple(fields))
+
+
 def test_enumeration_table_and_row_metadata_are_inspectable() -> None:
     inspector = _inspector_api().inspector
     table = inspector.enumeration_table(7)

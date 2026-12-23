@@ -440,6 +440,7 @@ def _text_error_message(error: SisoRef010Error) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run the command with the supplied arguments or process arguments and return its exit code."""
     if argv is None:
         _configure_cli_output_encoding()
     arguments = list(sys.argv[1:] if argv is None else argv)

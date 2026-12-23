@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Document public results in JSON Schema and validate model defaults.
+- Breaking change for callers that mutate exception diagnostics. Error codes and contexts are final, and the context mapping is read-only. Use `dict(exc.context)` to make a writable copy.
 - Report match status and depth on descriptions. Add `describe_exact()`,
   `iter_descriptions()`, typed hierarchy navigation and search source depth.
 - Accept numeric CLI fields, packed keys, wire hex and JSON Lines. Add

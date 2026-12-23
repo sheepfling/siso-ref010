@@ -27,6 +27,15 @@ Names outside `__all__` and modules prefixed with an underscore are internal
 to that import path. Ordinary dependency imports keep their conventional names.
 Use standard library and third-party types from their own public modules.
 
+Public Pydantic models describe their fields in `model_json_schema()`. Pass
+`mode="serialization", by_alias=True` to inspect the JSON output, including
+computed fields. A nullable field can still be required.
+
+Treat `SisoRef010Error.code` and `.context` as final. The context is a
+read-only shallow copy, so nested objects can still change. If you used
+to update the mapping or pass it to a JSON encoder, use `dict(exc.context)`
+to get a writable copy.
+
 Within the `0.1.x` release line, the supported Python names, behavior, and
 documented result attributes remain compatible. Additive changes are allowed;
 an incompatible change requires a new minor version and migration notes. CLI
@@ -45,7 +54,7 @@ print(entity.description)
 
 ## Start with the data you have
 
-Use a tuple for ordered fields or an `EntityType` for named fields. Both forms
+Use a list or tuple for ordered fields or an `EntityType` for named fields. Both forms
 use the same DIS field widths. The following examples use the same entity.
 
 ```python
@@ -73,7 +82,7 @@ assert (
 | Independent fields | `api.query_entities(country=153, category=6)` |
 | Enumeration UID and value | `api.resolve_enumeration_value(4, 1)` |
 
-The `EntityInput` type in `siso_ref010` covers tuples, dotted text,
+The `EntityInput` type in `siso_ref010` covers integer sequences, dotted text,
 `EntityType` and `EntityTypePrefix`. Pass all seven fields to `describe()`,
 `encode_entity()` and `entity_history()`. Use `EntityType.from_key(key)` or
 `EntityType.from_bytes(data)` to reuse a packed value across operations.

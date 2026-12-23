@@ -79,7 +79,7 @@ def process_lines(api: SisoRef010API, *, exact: bool) -> int:
                 "type": error_type(exc),
                 "code": exc.code,
                 "message": cli_message(exc),
-                "context": exc.context,
+                "context": dict(exc.context),
             }
         else:
             envelope["result"] = result.model_dump(mode="json", by_alias=True)

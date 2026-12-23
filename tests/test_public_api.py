@@ -2,13 +2,15 @@
 
 import ast
 import inspect
+import pickle
 from collections.abc import Iterator
 from importlib import import_module
 from pkgutil import walk_packages
 from types import ModuleType
-from typing import NewType, get_args, get_origin, get_overloads, get_type_hints
+from typing import NewType, cast, get_args, get_origin, get_overloads, get_type_hints
 
 import pytest
+from pydantic import BaseModel
 
 import siso_ref010
 
@@ -32,7 +34,14 @@ def test_public_exports(module_name: str) -> None:
             for name, value in vars(module).items()
         )
         return
+    assert inspect.getdoc(module)
+    statements = ast.parse(inspect.getsource(module)).body
+    # Skip the module docstring and its imports.
+    first = next(node for node in statements[1:] if not isinstance(node, (ast.Import, ast.ImportFrom)))
+    assert isinstance(first, ast.Assign)
+    assert [ast.unparse(target) for target in first.targets] == ["__all__"]
     exports = module.__all__
+    assert ast.literal_eval(first.value) == exports
     assert exports and len(exports) == len(set(exports))
     for name in exports:
         assert name == "__version__" or not name.startswith("_")
@@ -46,13 +55,15 @@ def test_public_exports(module_name: str) -> None:
 
     # Type aliases such as Literal and tuple[...] have no defining module
     # of their own. Check assignments, leaving dependency imports alone.
-    for statement in ast.parse(inspect.getsource(module)).body:
+    for statement in statements:
         if isinstance(statement, (ast.Assign, ast.AnnAssign)):
             targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
             for target in targets:
                 if isinstance(target, ast.Name) and not target.id.startswith("_"):
                     if get_origin(vars(module).get(target.id)) is not None:
                         assert target.id in exports
+                        assert isinstance(statement, ast.AnnAssign)
+                        assert ast.unparse(statement.annotation) == "TypeAlias"
 
 
 def test_package_reexports_are_public_at_source() -> None:
@@ -102,10 +113,31 @@ def _check_public_type(annotation: object, public_ids: set[int], path: str) -> N
         _check_public_type(annotation.__supertype__, public_ids, path)
 
 
-def test_public_annotation_types_have_a_supported_import() -> None:
+def _public_objects() -> dict[int, object]:
     modules = [import_module(name) for name in _public_modules()]
     exports = (getattr(module, name) for module in modules for name in getattr(module, "__all__", ()))
-    public = {id(value): value for value in exports}
+    return {id(value): value for value in exports}
+
+
+def test_public_documentation_includes_reexports_and_model_fields() -> None:
+    for value in _public_objects().values():
+        if inspect.isfunction(value) or inspect.isclass(value):
+            assert inspect.getdoc(value), value
+        if not inspect.isclass(value):
+            continue
+        for name, member in vars(value).items():
+            if name.startswith("_"):
+                continue
+            if isinstance(member, (classmethod, staticmethod, property)) or inspect.isfunction(member):
+                assert inspect.getdoc(getattr(value, name)), f"{value.__name__}.{name}"
+        if issubclass(value, BaseModel):
+            assert value.model_config.get("validate_default"), value
+            for name, field in {**value.model_fields, **value.model_computed_fields}.items():
+                assert field.description, f"{value.__name__}.{name}"
+
+
+def test_public_annotation_types_have_a_supported_import() -> None:
+    public = _public_objects()
     public_ids = set(public)
     for value in public.values():
         if inspect.isclass(value):
@@ -120,3 +152,23 @@ def test_public_annotation_types_have_a_supported_import() -> None:
                 if inspect.isclass(signature) and name.startswith("_"):
                     continue
                 _check_public_type(annotation, public_ids, f"{signature}.{name}")
+
+
+def test_error_context_is_read_only_and_survives_pickling() -> None:
+    nested = [1]
+    supplied = {"path": nested}
+    error = siso_ref010.SisoRef010ValueError("bad path", code="", context=supplied)
+    supplied.clear()
+    assert error.code == ""
+    assert error.context["path"] is nested
+    assert siso_ref010.SisoRef010Error("missing").code == "SisoRef010Error"
+    error.add_note("row 2")
+    restored = pickle.loads(pickle.dumps(error))
+    assert type(restored) is type(error)
+    assert restored.args == error.args
+    assert restored.code == error.code
+    assert restored.context == error.context
+    assert restored.__notes__ == ["row 2"]
+    for item in (error, restored):
+        with pytest.raises(TypeError):
+            cast(dict[str, object], item.context)["path"] = []

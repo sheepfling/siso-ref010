@@ -30,6 +30,9 @@ def test_named_lookup_and_typed_results(api: SisoRef010API) -> None:
         kind=1, domain=3, country=153, category=6, subcategory=4, specific=2, extra=0
     )
     assert details == api.describe(TROMP)
+    assert details == api.describe(list(TROMP))
+    with pytest.raises(SisoRef010TypeError):
+        api.describe(bytes(TROMP))
     assert details.display_description.endswith("F803 Tromp / Unspecified extra")
     assert details.qualified_description.endswith("F803 Tromp / Unknown extra 0")
     resolution = api.resolve_entity(details.entity)
@@ -52,7 +55,11 @@ def test_prefix_stays_a_prefix(api: SisoRef010API) -> None:
     prefix = api.resolve_fields(kind=1, domain=3, country=153)
     assert prefix.entity == EntityTypePrefix.from_values((1, 3, 153))
     assert api.resolve_entity(prefix.entity) == prefix
+    assert api.resolve_entity(list(TROMP[:3])) == prefix
     assert api.choices("categories", prefix.entity) == api.choices("categories", "1.3.153")
+    assert api.choices("categories", list(TROMP[:3])) == api.children(prefix.entity)
+    with pytest.raises(SisoRef010TypeError):
+        api.choices("categories", bytes(TROMP[:3]))
     with pytest.raises(SisoRef010ValueError, match="resolve_entity"):
         encode_entity(prefix.entity)
     with pytest.raises(ValueError, match="query_entities"):
@@ -108,6 +115,10 @@ def test_batch_order_errors_and_duplicates(api: SisoRef010API) -> None:
         api.describe_many(inputs)
     assert error.value.code == "invalid_entity_string"
     assert error.value.context["index"] == 1
+    original = error.value.__cause__
+    assert isinstance(original, SisoRef010ValueError)
+    assert "index" not in original.context
+    assert error.value.code == original.code
     results = api.describe_many(iter(inputs), errors="collect")
     assert results[0] == results[3] == details
     assert [(item.index, item.code) for item in results if isinstance(item, EntityLookupError)] == [

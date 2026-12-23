@@ -46,6 +46,19 @@ python -m tools.repo_hygiene.check_repository_hygiene
 python -m tools.repo_hygiene.check_markdown
 ```
 
+## Public API checks
+
+Keep each public module's static `__all__` immediately after imports.
+Ruff checks export ordering and Google-style docstrings. The tests in
+`tests/test_public_api.py` also inspect re-exports, annotated types,
+Pydantic field descriptions and default validation. Run them with
+`python -m pytest tests/test_public_api.py`.
+
+Python 3.11 is the minimum supported version. Use explicit `TypeAlias`
+and `TypeVar` declarations until the minimum supports Python 3.12's
+`type` statement and native type parameters. Keep aliases importable
+through a supported module. Document incompatible changes in the changelog.
+
 ## Shared orchestration
 
 `tools.ci` coordinates repository checks and package verification. It remains
