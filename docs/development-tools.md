@@ -54,6 +54,19 @@ Ruff checks export ordering and Google-style docstrings. The tests in
 Pydantic field descriptions and default validation. Run them with
 `python -m pytest tests/test_public_api.py`.
 
+### Public type ownership
+
+Expose the original domain type from its owner or through an intentional
+public re-export. Check identity across supported import paths. Keep a
+separate representation only when it serves a distinct contract.
+
+The pack builder and reader share `SnapshotEdition` and `SnapshotIndex`
+from `siso_ref010.snapshots`. Importing them must work before the index
+exists. The public `siso_ref010.catalog` module reads the index for its
+version constants, so core lookup code imports the catalog implementation
+directly. `BundledEdition` retains the public summary fields used by API
+clients, while `SnapshotEdition` includes the pack offset.
+
 ### Import direction and timing
 
 Import dependencies at module scope. Keep shared models independent of their

@@ -10,15 +10,15 @@ import re
 from collections.abc import Iterable, Iterator
 from datetime import date as Date
 from enum import StrEnum
+from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, ClassVar, Final, NamedTuple, Self, cast
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from . import comparison
-from ._paths import normalize_path
+from ._catalog import ReferenceCatalog
 from ._version import __version__
-from .catalog import ReferenceCatalog
 from .comparison import ComparisonScope, EditionDiff, ValueHistory
 from .errors import SisoRef010TypeError, SisoRef010ValueError
 from .inspection import (
@@ -30,7 +30,7 @@ from .inspection import (
     EnumerationValueResolution,
     EnumerationValueStatus,
 )
-from .models.codes import EntityFieldCode
+from .models.codes import EntityFieldCode, EntityKey
 from .models.entity import EntityType, EntityTypePrefix
 from .parsing import PathInput
 from .query_backend import (
@@ -84,12 +84,12 @@ class EntityEncoding(_ResultModel):
     ]
 
     @property
-    def key(self) -> int:
+    def key(self) -> EntityKey:
         """Packed 64-bit key interpreted as a signed integer."""
         return self.entity.to_key()
 
     @property
-    def unsigned_key(self) -> int:
+    def unsigned_key(self) -> EntityKey:
         """Packed 64-bit key interpreted as an unsigned integer."""
         return self.entity.to_key(signed=False)
 
@@ -472,7 +472,7 @@ class SisoRef010API:
         query_backend: EntityQueryBackend | None = None,
     ) -> Self:
         """Build a catalog from a local XML file and optionally supply a query backend."""
-        source = normalize_path(path)
+        source = Path(path)
         result = cls(ReferenceCatalog.from_xml(source), query_backend=query_backend)
         result._source = str(source)
         return result

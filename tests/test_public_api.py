@@ -21,7 +21,7 @@ from siso_ref010.api import EditionAPI
 from siso_ref010.catalog import ReferenceCatalog
 from siso_ref010.models.entity import EntityFields, EntityPrefixFields, EntityPrefixValues
 from siso_ref010.models.standard import EntityTypeStandard
-from siso_ref010.parsing import EntityTypeXmlParser, PathInput
+from siso_ref010.parsing import EntityTypeXmlParser, PathInput, xml
 from siso_ref010.projection import DomainRow
 from siso_ref010.sources import BundledStandardSource
 
@@ -111,8 +111,16 @@ def test_package_reexports_are_public_at_source() -> None:
     assert siso_ref010.BundledEdition is api.BundledEdition
 
 
+def test_encoding_preserves_entity_key_types() -> None:
+    item = EntityType(255, 2, 225, 1, 3, 3, 4)
+    encoded = siso_ref010.encode_entity(item)
+    assert assert_type(encoded.key, siso_ref010.EntityKey) == item.to_key()
+    assert assert_type(encoded.unsigned_key, siso_ref010.EntityKey) == item.to_key(signed=False)
+
+
 def test_xml_loaders_share_a_public_path_type() -> None:
     assert "PathInput" in parsing.__all__
+    assert PathInput is xml.PathInput
     for load in (SisoRef010API.from_xml, ReferenceCatalog.from_xml, EntityTypeXmlParser.from_file):
         assert get_type_hints(load)["path"] == PathInput
 

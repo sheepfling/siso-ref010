@@ -8,10 +8,12 @@ from codecs import BOM_UTF8
 from dataclasses import dataclass, field
 from hashlib import sha256
 from io import TextIOBase
+from os import PathLike
+from pathlib import Path
+from typing import TypeAlias
 
 from pydantic import ValidationError
 
-from .._paths import PathInput, normalize_path
 from ..errors import SisoRef010ValueError
 from ..models.standard import (
     ChangeRequest,
@@ -23,7 +25,9 @@ from ..models.standard import (
     TableAnnotation,
 )
 
-__all__ = ["EntityTypeXmlParser", "ParseError"]
+__all__ = ["EntityTypeXmlParser", "ParseError", "PathInput"]
+
+PathInput: TypeAlias = str | PathLike[str]
 
 
 class ParseError(SisoRef010ValueError):
@@ -317,8 +321,7 @@ class EntityTypeXmlParser:
     @classmethod
     def from_file(cls, path: PathInput) -> EntityTypeStandard:
         """Read UTF-8 XML from disk and retain the digest of the original bytes."""
-        source = normalize_path(path)
-        return cls.from_bytes(source.read_bytes())
+        return cls.from_bytes(Path(path).read_bytes())
 
     @classmethod
     def from_bytes(cls, xml_bytes: bytes | bytearray | memoryview) -> EntityTypeStandard:

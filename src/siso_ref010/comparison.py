@@ -9,8 +9,8 @@ from typing import Annotated, ClassVar, Literal, Self, TypeAlias, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ._catalog import ReferenceCatalog
 from ._version import __version__
-from .catalog import ReferenceCatalog
 from .errors import SisoRef010ValueError
 from .inspection import (
     EditionInspector,
