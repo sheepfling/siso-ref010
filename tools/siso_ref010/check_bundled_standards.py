@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Final
 from xml.etree import ElementTree
 
 from siso_ref010 import Collection, EntityTypePrefix, SisoRef010API
@@ -12,17 +15,18 @@ from siso_ref010.catalog import BUNDLED_STANDARD_VERSIONS, ReferenceCatalog
 from siso_ref010.models.codes import KindCode
 from siso_ref010.models.entity import EntityType
 from siso_ref010.parsing import EntityTypeXmlParser
+from siso_ref010.projection import CatalogChild
 from siso_ref010.snapshots import read_snapshot_bytes
 from tools.siso_ref010.standard_metadata import ProvenanceArtifact, ProvenanceEntry, ProvenanceRegistry
 
-PACKAGE = Path("src/siso_ref010")
-STANDARDS = PACKAGE / "data/standards"
+_PACKAGE: Final[Path] = Path("src/siso_ref010")
+_STANDARDS: Final[Path] = _PACKAGE / "data/standards"
 
 
 def _check_checksum_manifest(entries: dict[int, ProvenanceEntry]) -> None:
     expected = {entry.file: entry.sha256 for entry in entries.values()}
     actual: dict[str, str] = {}
-    for line in (STANDARDS / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
+    for line in (_STANDARDS / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
         digest, separator, name = line.partition("  ")
         if not separator or not digest or not name or name in actual:
             raise SystemExit("SHA256SUMS.txt contains a malformed or duplicate entry")
@@ -31,43 +35,47 @@ def _check_checksum_manifest(entries: dict[int, ProvenanceEntry]) -> None:
         raise SystemExit("SHA256SUMS.txt disagrees with PROVENANCE.json")
 
 
-def _prefixes(catalog: ReferenceCatalog, collection: Collection) -> tuple[EntityTypePrefix | None, ...]:
+def _prefixes(catalog: ReferenceCatalog, collection: Collection) -> Iterator[EntityTypePrefix | None]:
     if collection in {Collection.COUNTRIES, Collection.KINDS}:
-        return (None,)
-    if collection is Collection.DOMAINS:
-        kinds = tuple(dict.fromkeys(kind for kind, _ in catalog.data.domains))
-        return tuple(EntityTypePrefix(kind=kind) for kind in kinds) or (EntityTypePrefix(kind=KindCode(0)),)
-
-    parent_count = collection.parent_count
-    parents = tuple(prefix for prefix in catalog.data.children_by_prefix if len(prefix) == parent_count)
-    if not parents:
-        parents = ((0,) * parent_count,)
-    return tuple(EntityTypePrefix.from_values(tuple(int(value) for value in prefix)) for prefix in parents)
+        yield None
+    elif collection is Collection.DOMAINS:
+        kinds = dict.fromkeys(kind for kind, _ in catalog.data.domains)
+        for kind in kinds or (KindCode(0),):
+            yield EntityTypePrefix(kind=kind)
+    else:
+        depth = collection.parent_count
+        found = False
+        for prefix in catalog.data.children_by_prefix:
+            if len(prefix) == depth:
+                found = True
+                yield EntityTypePrefix.from_values(prefix)
+        if not found:
+            yield EntityTypePrefix.from_values((0,) * depth)
 
 
 def _expected_choices(
     catalog: ReferenceCatalog,
     collection: Collection,
     prefix: EntityTypePrefix | None,
-) -> tuple[tuple[int, str], ...]:
-    entity = prefix.to_entity() if prefix is not None else EntityType(0, 0, 0, 0, 0, 0, 0)
+) -> tuple[CatalogChild, ...]:
     match collection:
         case Collection.COUNTRIES:
             rows = catalog.get_country_choices()
         case Collection.KINDS:
             rows = catalog.get_kind_choices()
         case Collection.DOMAINS:
-            rows = catalog.get_domain_choices(entity.kind)
+            assert prefix is not None and prefix.kind is not None
+            rows = catalog.get_domain_choices(prefix.kind)
         case Collection.CATEGORIES | Collection.SUBCATEGORIES | Collection.SPECIFICS | Collection.EXTRAS:
             rows = catalog.get_choice_rows(prefix.values if prefix is not None else ())
-    return tuple((int(row.value), row.description) for row in rows)
+    return rows
 
 
 def _check_version(version: int, entry: ProvenanceEntry) -> None:
     expected_path = "data/standards/editions.xz"
     if entry.bundle_file != expected_path:
         raise ValueError(f"v{version}: unexpected bundled path {entry.bundle_file!r}")
-    path = STANDARDS / f"v{version}.xml"
+    path = _STANDARDS / f"v{version}.xml"
     xml = path.read_bytes()
     digest = hashlib.sha256(xml).hexdigest()
     if digest != entry.sha256:
@@ -81,11 +89,10 @@ def _check_version(version: int, entry: ProvenanceEntry) -> None:
     standard = EntityTypeXmlParser.from_file(path)
     catalog = ReferenceCatalog(standard)
     api = SisoRef010API.bundled(version)
-    edition_date = standard.date.isoformat() if standard.date is not None else ""
-    if standard.title != entry.title or edition_date != entry.edition_date:
+    if standard.title != entry.title or standard.date != entry.edition_date:
         raise ValueError(f"{path.name}: embedded edition metadata disagrees with provenance")
     info = api.info()
-    if info.data_version != standard.title or info.data_date != edition_date:
+    if info.data_version != standard.title or info.data_date != entry.edition_date.isoformat():
         raise ValueError(f"{path.name}: API info does not reflect the selected edition")
     if (
         info.counts.countries != catalog.country_count
@@ -103,16 +110,13 @@ def _check_version(version: int, entry: ProvenanceEntry) -> None:
         for prefix in _prefixes(catalog, collection):
             choices = api.choices(collection, prefix)
             expected = _expected_choices(catalog, collection, prefix)
-            counts: dict[int, int] = {}
-            for value, _description in expected:
-                counts[value] = counts.get(value, 0) + 1
-            expected_with_ambiguity = tuple(
-                (value, description, counts[value] > 1) for value, description in expected
-            )
-            actual = tuple(
-                (int(choice.value), choice.description, choice.ambiguous) for choice in choices.items
-            )
-            if actual != expected_with_ambiguity:
+            counts = Counter(row.value for row in expected)
+            if len(choices.items) != len(expected) or any(
+                choice.value != row.value
+                or choice.description != row.description
+                or choice.ambiguous != (counts[row.value] > 1)
+                for choice, row in zip(choices.items, expected, strict=True)
+            ):
                 raise ValueError(
                     f"{path.name}: {collection.value} query disagrees with catalog projection "
                     f"for prefix {prefix!r}"
@@ -141,7 +145,7 @@ def _check_version(version: int, entry: ProvenanceEntry) -> None:
         entity
     ) or description.qualified_description != catalog.get_description_of(entity, True):
         raise ValueError(f"{path.name}: describe query disagrees with catalog projection")
-    print(f"OK v{version} {edition_date}: choices={queried} search/describe=OK")
+    print(f"OK v{version} {entry.edition_date}: choices={queried} search/describe=OK")
 
 
 def _check_artifacts(artifacts: list[ProvenanceArtifact]) -> None:
@@ -153,7 +157,7 @@ def _check_artifacts(artifacts: list[ProvenanceArtifact]) -> None:
     relative_path = Path(artifact.file)
     if relative_path.is_absolute() or ".." in relative_path.parts:
         raise SystemExit("bundled artifact path must stay inside the package")
-    path = PACKAGE / relative_path
+    path = _PACKAGE / relative_path
     data = path.read_bytes()
     if len(data) != artifact.bytes:
         raise ValueError("bundled XSD byte count disagrees with PROVENANCE.json")
@@ -170,11 +174,11 @@ def _check_artifacts(artifacts: list[ProvenanceArtifact]) -> None:
 
 def main() -> int:
     try:
-        manifest = ProvenanceRegistry.model_validate_json((STANDARDS / "PROVENANCE.json").read_bytes())
+        manifest = ProvenanceRegistry.model_validate_json((_STANDARDS / "PROVENANCE.json").read_bytes())
     except (OSError, ValueError) as error:
         raise SystemExit(f"PROVENANCE.json failed validation: {error}") from error
     historical_schemas = Path("tools/siso_ref010/standards-xsds")
-    if (STANDARDS / "SOURCES.json").exists() or (historical_schemas / "SOURCES.json").exists():
+    if (_STANDARDS / "SOURCES.json").exists() or (historical_schemas / "SOURCES.json").exists():
         raise SystemExit("SOURCES.json is obsolete; keep source evidence in PROVENANCE.json")
     _check_artifacts(manifest.artifacts)
     entries = {entry.version: entry for entry in manifest.entries}
@@ -187,7 +191,7 @@ def main() -> int:
         raise SystemExit("source verification versions do not match the bundled editions")
     _check_checksum_manifest(entries)
 
-    xml_files = tuple(STANDARDS.glob("v*.xml"))
+    xml_files = tuple(_STANDARDS.glob("v*.xml"))
     actual_versions = {
         int(match.group(1))
         for path in xml_files

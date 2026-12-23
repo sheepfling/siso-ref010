@@ -9,11 +9,17 @@ from typing import NamedTuple, Protocol
 from .inspection import (
     EditionInspector,
     EditionValue,
-    EditionValueKind,
-    _edition_value,  # pyright: ignore[reportPrivateUsage]
     _walk_entity_records,  # pyright: ignore[reportPrivateUsage]
 )
 from .models.standard import EntityTypeStandard
+
+__all__ = [
+    "EntityFieldFilters",
+    "EntityQueryBackend",
+    "EntityQueryPage",
+    "EntityQueryRequest",
+    "MappingEntityQueryBackend",
+]
 
 
 class EntityFieldFilters(NamedTuple):
@@ -44,6 +50,7 @@ class EntityQueryRequest(NamedTuple):
 
     @property
     def fields(self) -> EntityFieldFilters:
+        """Numeric filters in hierarchy order, independent of text and pagination."""
         return EntityFieldFilters(
             entity_kind=self.entity_kind,
             domain=self.domain,
@@ -75,16 +82,31 @@ class EntityQueryBackend(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _RangePosting:
+    minimum: int
+    maximum: int
+    record_id: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _CachedQuery:
+    standard: EntityTypeStandard
+    request: EntityQueryRequest
+    page: EntityQueryPage
+
+
 class MappingEntityQueryBackend:
     """In-memory backend using inverted code-field indexes and source-order IDs."""
 
     def __init__(self) -> None:
+        """Start with an empty index that can be warmed before the first query."""
         self._standard: EntityTypeStandard | None = None
         self._values: tuple[EditionValue, ...] = ()
         self._field_postings: tuple[Mapping[int, frozenset[int]], ...] = ()
-        self._ranges_by_depth: tuple[tuple[tuple[int, int, int], ...], ...] = ()
+        self._ranges_by_depth: tuple[tuple[_RangePosting, ...], ...] = ()
         self._searchable: tuple[str, ...] = ()
-        self._last_query: tuple[EntityTypeStandard, EntityQueryRequest, EntityQueryPage] | None = None
+        self._last_query: _CachedQuery | None = None
 
     def _index(self, inspector: EditionInspector) -> int:
         standard = inspector.standard
@@ -93,7 +115,7 @@ class MappingEntityQueryBackend:
 
         values = inspector.entity_values()
         postings: list[dict[int, set[int]]] = [{} for _ in range(7)]
-        ranges: list[list[tuple[int, int, int]]] = [[] for _ in range(7)]
+        ranges: list[list[_RangePosting]] = [[] for _ in range(7)]
         searchable: list[str] = []
         for record_id, value in enumerate(values):
             codes = value.hierarchy_codes
@@ -102,7 +124,9 @@ class MappingEntityQueryBackend:
             if value.value_min is not None and value.value_max is not None:
                 range_depth = len(codes)
                 if range_depth < len(ranges):
-                    ranges[range_depth].append((value.value_min, value.value_max, record_id))
+                    ranges[range_depth].append(
+                        _RangePosting(minimum=value.value_min, maximum=value.value_max, record_id=record_id)
+                    )
             searchable.append(
                 " ".join(
                     (
@@ -143,9 +167,9 @@ class MappingEntityQueryBackend:
             prefix = (branch.kind, branch.domain, branch.country)
             path = (f"kind {branch.kind}", f"domain {branch.domain}", f"country {branch.country}")
             for entry in branch.categories:
-                for row, codes, row_path, table, reference_source in _walk_entity_records(
-                    tables, entry, prefix, path
-                ):
+                for record in _walk_entity_records(tables, entry, prefix, path):
+                    row = record.entry
+                    codes = record.codes
                     for index, requested in enumerate(fields):
                         if requested is None:
                             continue
@@ -165,7 +189,7 @@ class MappingEntityQueryBackend:
                             searchable = " ".join(
                                 (
                                     row.description or "",
-                                    *row_path,
+                                    *record.path,
                                     *(str(code) for code in codes),
                                     *(
                                         str(code)
@@ -179,29 +203,19 @@ class MappingEntityQueryBackend:
                         if total >= request.offset and (
                             request.limit is None or len(page_values) < request.limit
                         ):
-                            page_values.append(
-                                _edition_value(
-                                    kind=EditionValueKind.ENTITY_TYPE,
-                                    entry=row,
-                                    path=row_path,
-                                    hierarchy_codes=codes,
-                                    table=table,
-                                    applicability=table.applicability if table is not None else None,
-                                    reference_source=reference_source,
-                                )
-                            )
+                            page_values.append(record.to_value())
                         total += 1
         return EntityQueryPage(total=total, values=tuple(page_values))
 
     def query(self, inspector: EditionInspector, request: EntityQueryRequest) -> EntityQueryPage:
+        """Filter one edition and return a page in source order with its full match count."""
         if self._standard is not inspector.standard:
             cached = self._last_query
-            if cached is not None and cached[0] is inspector.standard and cached[1] == request:
-                return cached[2]
+            if cached is not None and cached.standard is inspector.standard and cached.request == request:
+                return cached.page
             page = self._scan(inspector, request)
-            self._last_query = (inspector.standard, request, page)
+            self._last_query = _CachedQuery(standard=inspector.standard, request=request, page=page)
             return page
-        self._index(inspector)
         candidate_ids: set[int] | None = None
         for field_index, requested in enumerate(request.fields):
             if requested is None:
@@ -210,11 +224,14 @@ class MappingEntityQueryBackend:
             if field_index == 2 and requested != 0:
                 matches.update(self._field_postings[field_index].get(0, ()))
             matches.update(
-                record_id
-                for minimum, maximum, record_id in self._ranges_by_depth[field_index]
-                if minimum <= requested <= maximum
+                posting.record_id
+                for posting in self._ranges_by_depth[field_index]
+                if posting.minimum <= requested <= posting.maximum
             )
-            candidate_ids = matches if candidate_ids is None else candidate_ids & matches
+            if candidate_ids is None:
+                candidate_ids = matches
+            else:
+                candidate_ids.intersection_update(matches)
             if not candidate_ids:
                 break
 
@@ -229,12 +246,3 @@ class MappingEntityQueryBackend:
                 page_values.append(self._values[record_id])
             total += 1
         return EntityQueryPage(total=total, values=tuple(page_values))
-
-
-__all__ = [
-    "EntityFieldFilters",
-    "EntityQueryBackend",
-    "EntityQueryPage",
-    "EntityQueryRequest",
-    "MappingEntityQueryBackend",
-]

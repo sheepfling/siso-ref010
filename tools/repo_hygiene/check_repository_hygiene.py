@@ -13,62 +13,56 @@ import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, ClassVar, Final, Literal, Self, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, model_validator
 
-BASELINE = Path(__file__).with_name("repository-hygiene-baseline.json")
-Severity = Literal["error", "review"]
+_BASELINE: Final[Path] = Path(__file__).with_name("repository-hygiene-baseline.json")
+Severity: TypeAlias = Literal["error", "review"]
 
 
-@dataclass(frozen=True, slots=True, order=True)
+@dataclass(frozen=True, slots=True, order=True, kw_only=True)
 class FindingFingerprint:
     rule_id: str
     path: str
     evidence: str
 
 
-class BaselineAcknowledgement(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+_NonBlank: TypeAlias = Annotated[str, Field(pattern=r"\S")]
 
-    rule_id: str = Field(min_length=1)
-    path: str = Field(min_length=1)
-    evidence: str = Field(min_length=1)
-    reason: str = Field(min_length=1)
+
+class BaselineAcknowledgement(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(
+        frozen=True, extra="forbid", strict=True, validate_default=True
+    )
+
+    rule_id: _NonBlank
+    path: _NonBlank
+    evidence: _NonBlank
+    reason: _NonBlank
 
     @property
     def fingerprint(self) -> FindingFingerprint:
-        return FindingFingerprint(self.rule_id, self.path, self.evidence)
-
-    @model_validator(mode="after")
-    def fields_are_not_whitespace(self) -> BaselineAcknowledgement:
-        fields = (
-            ("rule_id", self.rule_id),
-            ("path", self.path),
-            ("evidence", self.evidence),
-            ("reason", self.reason),
-        )
-        for field_name, value in fields:
-            if not value.strip():
-                raise ValueError(f"Baseline field {field_name!r} must not be blank")
-        return self
+        return FindingFingerprint(rule_id=self.rule_id, path=self.path, evidence=self.evidence)
 
 
 class RepositoryHygieneBaseline(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(
+        frozen=True, extra="forbid", strict=True, validate_default=True
+    )
 
-    schema_version: StrictInt = Field(ge=1, le=1)
+    schema_version: Annotated[StrictInt, Field(ge=1, le=1)]
     acknowledged: list[BaselineAcknowledgement]
 
     @model_validator(mode="after")
-    def fingerprints_are_unique(self) -> RepositoryHygieneBaseline:
-        fingerprints = [record.fingerprint for record in self.acknowledged]
-        if len(fingerprints) != len(set(fingerprints)):
+    def fingerprints_are_unique(self) -> Self:
+        fingerprints = {record.fingerprint for record in self.acknowledged}
+        if len(fingerprints) != len(self.acknowledged):
             raise ValueError("Baseline acknowledgement fingerprints must be unique")
         return self
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Finding:
     rule_id: str
     category: str
@@ -80,7 +74,7 @@ class Finding:
 
     @property
     def fingerprint(self) -> FindingFingerprint:
-        return FindingFingerprint(self.rule_id, self.path, self.evidence)
+        return FindingFingerprint(rule_id=self.rule_id, path=self.path, evidence=self.evidence)
 
 
 def _finding(
@@ -92,7 +86,15 @@ def _finding(
     evidence: str,
     reason: str,
 ) -> Finding:
-    return Finding(rule_id, category, severity, path, line, evidence.strip(), reason)
+    return Finding(
+        rule_id=rule_id,
+        category=category,
+        severity=severity,
+        path=path,
+        line=line,
+        evidence=evidence.strip(),
+        reason=reason,
+    )
 
 
 def _assignment_names(node: ast.Assign | ast.AnnAssign) -> set[str]:
@@ -285,7 +287,7 @@ def _tracked_paths() -> tuple[str, ...]:
     return tuple(path for item in result.stdout.split(b"\0") if (path := item.decode("utf-8")))
 
 
-def scan_repository() -> tuple[Finding, ...]:
+def scan_repository() -> list[Finding]:
     tracked = _tracked_paths()
     findings: list[Finding] = []
     for path in tracked:
@@ -356,15 +358,16 @@ def scan_repository() -> tuple[Finding, ...]:
                     "This tracked file matches a Git ignore rule; review whether it is generated data.",
                 )
             )
-    return tuple(sorted(findings, key=lambda finding: (finding.path, finding.line, finding.rule_id)))
+    findings.sort(key=lambda finding: (finding.path, finding.line, finding.rule_id))
+    return findings
 
 
 def _load_baseline() -> RepositoryHygieneBaseline:
-    raw = json.loads(BASELINE.read_text(encoding="utf-8"))
+    raw = json.loads(_BASELINE.read_text(encoding="utf-8"))
     try:
         baseline = RepositoryHygieneBaseline.model_validate(raw)
     except ValidationError as error:
-        raise ValueError(f"Invalid repository hygiene baseline {BASELINE}: {error}") from error
+        raise ValueError(f"Invalid repository hygiene baseline {_BASELINE}: {error}") from error
     return baseline
 
 
@@ -388,12 +391,11 @@ def main(argv: list[str] | None = None) -> int:
 
     findings_by_fingerprint = {finding.fingerprint: finding for finding in findings}
     baseline_by_fingerprint = {record.fingerprint: record for record in baseline.acknowledged}
-    acknowledged = tuple(sorted(set(findings_by_fingerprint) & set(baseline_by_fingerprint)))
-    stale = tuple(sorted(set(baseline_by_fingerprint) - set(findings_by_fingerprint)))
-    new_errors = tuple(
-        finding
+    acknowledged = sorted(findings_by_fingerprint.keys() & baseline_by_fingerprint.keys())
+    stale = sorted(baseline_by_fingerprint.keys() - findings_by_fingerprint.keys())
+    new_errors = any(
+        finding.severity == "error" and finding.fingerprint not in baseline_by_fingerprint
         for finding in findings
-        if finding.severity == "error" and finding.fingerprint not in baseline_by_fingerprint
     )
     if args.format == "json":
         print(

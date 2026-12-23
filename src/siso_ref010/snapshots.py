@@ -7,46 +7,73 @@ from datetime import date as Date
 from functools import lru_cache
 from hashlib import sha256
 from importlib.resources import files
-from typing import Final, Literal
+from typing import Annotated, ClassVar, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-_DATA_DIR: Final = "data/standards"
-_INDEX_FILE: Final = "index.json"
-_PACK_FILE: Final = "editions.xz"
-_FORMAT: Final = "siso-ref010-snapshot-pack-1"
-_DIGEST_PATTERN: Final = r"^[0-9a-f]{64}$"
+__all__ = [
+    "SnapshotEdition",
+    "SnapshotIndex",
+    "SnapshotIntegrityError",
+    "available_snapshot_editions",
+    "available_snapshot_versions",
+    "read_snapshot_bytes",
+]
+
+
+_DATA_DIR: Final[str] = "data/standards"
+_INDEX_FILE: Final[str] = "index.json"
+_PACK_FILE: Final[str] = "editions.xz"
+_DIGEST_PATTERN: Final[str] = r"^[0-9a-f]{64}$"
 
 
 class SnapshotEdition(BaseModel):
     """Validated offset and source identity for one edition in the XZ pack."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(
+        frozen=True, extra="forbid", validate_default=True, strict=True
+    )
 
-    version: int = Field(gt=0)
-    date: Date
-    sha256: str = Field(pattern=_DIGEST_PATTERN)
-    size: int = Field(gt=0)
-    offset: int = Field(ge=0)
-    title: str = Field(min_length=1)
-    source_file: str = Field(min_length=1)
+    version: Annotated[int, Field(gt=0, description="Bundled edition number.")]
+    date: Annotated[Date, Field(description="Publication date declared by the source.")]
+    sha256: Annotated[
+        str, Field(pattern=_DIGEST_PATTERN, description="SHA-256 digest of this edition's uncompressed XML.")
+    ]
+    size: Annotated[int, Field(gt=0, description="Length of this edition's uncompressed XML in bytes.")]
+    offset: Annotated[int, Field(ge=0, description="Starting byte position in the uncompressed stream.")]
+    title: Annotated[str, Field(min_length=1, description="Edition title declared by the source.")]
+    source_file: Annotated[
+        str, Field(min_length=1, description="Original XML filename recorded in the manifest.")
+    ]
 
 
 class SnapshotIndex(BaseModel):
     """Validated manifest for the compressed edition stream."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(
+        frozen=True, extra="forbid", validate_default=True, strict=True
+    )
 
-    format: Literal["siso-ref010-snapshot-pack-1"]
-    latest_version: int = Field(gt=0)
-    verified_scope: str = Field(min_length=1)
-    raw_size: int = Field(gt=0)
-    pack_size: int = Field(gt=0)
-    pack_sha256: str = Field(pattern=_DIGEST_PATTERN)
-    editions: tuple[SnapshotEdition, ...]
+    format: Annotated[
+        Literal["siso-ref010-snapshot-pack-1"], Field(description="Identifier of the snapshot pack layout.")
+    ]
+    latest_version: Annotated[int, Field(gt=0, description="Highest edition number in the pack.")]
+    verified_scope: Annotated[
+        str, Field(min_length=1, description="Scope of verification recorded when building the pack.")
+    ]
+    raw_size: Annotated[int, Field(gt=0, description="Total byte length of the uncompressed stream.")]
+    pack_size: Annotated[int, Field(gt=0, description="Byte length of the compressed XZ file.")]
+    pack_sha256: Annotated[
+        str, Field(pattern=_DIGEST_PATTERN, description="SHA-256 digest of the compressed XZ file.")
+    ]
+    editions: Annotated[
+        tuple[SnapshotEdition, ...],
+        Field(description="Edition offsets and digests in pack order, newest edition first."),
+    ]
 
     @model_validator(mode="after")
-    def validate_layout(self) -> SnapshotIndex:
+    def validate_layout(self) -> Self:
+        """Require unique editions, the latest first and contiguous coverage of the stream."""
         if not self.editions:
             raise ValueError("edition list is empty")
 
@@ -78,6 +105,8 @@ def _validation_message(error: ValidationError) -> str:
     return f"Malformed bundled edition index: {details}"
 
 
+# Package data is fixed for the lifetime of an installation. Parse the index
+# once and verify the pack on first payload access, keeping discovery cheap.
 @lru_cache(maxsize=1)
 def _index() -> SnapshotIndex:
     try:

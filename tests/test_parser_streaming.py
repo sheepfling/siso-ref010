@@ -4,17 +4,19 @@ import hashlib
 import json
 import sys
 from pathlib import Path
+from typing import Final
 
 import pytest
 from pydantic import ValidationError
 
+import siso_ref010.snapshots as snapshots
 from siso_ref010.models.standard import EntityTypeStandard
 from siso_ref010.parsing import EntityTypeXmlParser, ParseError
 from siso_ref010.parsing.xml import _XmlTextStream
 from siso_ref010.snapshots import available_snapshot_versions, read_snapshot_bytes
 from tools.siso_ref010.benchmark_cold_start import measure_child
 
-DIGESTS = Path(__file__).parent / "fixtures/standard-model-digests.json"
+_DIGESTS: Final[Path] = Path(__file__).parent / "fixtures/standard-model-digests.json"
 
 
 @pytest.mark.all_editions
@@ -23,7 +25,7 @@ def test_streamed_model_matches_original_tree_parser(version: int) -> None:
     # These are parsed-model output hashes, not the XML hashes in the source index.
     # Recorded before changing the parser, they include duplicate rows, annotations,
     # ranges, xrefs, and attribute ordering, not just lookup counts.
-    registry = json.loads(DIGESTS.read_text())
+    registry = json.loads(_DIGESTS.read_text())
     assert registry["schema_version"] == 2
     expected = registry["editions"][f"v{version}"]
     payload = read_snapshot_bytes(version)
@@ -56,9 +58,8 @@ def test_from_bytes_hashes_the_same_snapshot_it_parsed(
     data = bytearray(payload)
     source = memoryview(data) if use_memoryview else data
     original = EntityTypeXmlParser.from_string
-    expected = original(payload.decode()).model_copy(
-        update={"source_sha256": hashlib.sha256(payload).hexdigest()}
-    )
+    expected = original(payload.decode())
+    assert expected.source_sha256 == hashlib.sha256(payload).hexdigest()
 
     def mutate_buffer_after_decode(_cls: type[EntityTypeXmlParser], text: str) -> EntityTypeStandard:
         data[data.index(b"A")] = ord("B")
@@ -208,8 +209,6 @@ def test_compact_models_keep_independent_field_tracking_and_shared_children() ->
 
 
 def test_benchmark_alternatives_preserve_models(monkeypatch: pytest.MonkeyPatch) -> None:
-    import siso_ref010.snapshots as snapshots
-
     xml = f'<ebv title="Test">{_table("Entity Types")}</ebv>'.encode()
     monkeypatch.setattr(snapshots, "read_snapshot_bytes", lambda _version: xml)
     results = [

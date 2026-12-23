@@ -8,18 +8,32 @@ import lzma
 import xml.etree.ElementTree as ET
 from hashlib import sha1, sha256
 from pathlib import Path
+from typing import Final, NamedTuple
 
-from tools.siso_ref010.standard_metadata import PackedEdition, ProvenanceRegistry, StandardPackIndex
+from siso_ref010.snapshots import SnapshotEdition, SnapshotIndex
+from tools.siso_ref010.standard_metadata import ProvenanceEntry, ProvenanceRegistry
 
-DATA = Path("src/siso_ref010/data/standards")
-FORMAT = "siso-ref010-snapshot-pack-1"
+_DATA: Final[Path] = Path("src/siso_ref010/data/standards")
+_FORMAT: Final[str] = "siso-ref010-snapshot-pack-1"
 
 
-def pack_is_current(data_dir: Path = DATA) -> bool:
+def _edition(source: ProvenanceEntry, payload: bytes, offset: int) -> SnapshotEdition:
+    return SnapshotEdition(
+        version=source.version,
+        date=source.edition_date,
+        sha256=source.sha256,
+        size=len(payload),
+        offset=offset,
+        title=source.title,
+        source_file=source.file,
+    )
+
+
+def pack_is_current(data_dir: Path = _DATA) -> bool:
     """Check source and pack fingerprints without parsing XML or recompressing."""
     try:
         manifest = ProvenanceRegistry.model_validate_json((data_dir / "PROVENANCE.json").read_bytes())
-        index = StandardPackIndex.model_validate_json((data_dir / "index.json").read_bytes())
+        index = SnapshotIndex.model_validate_json((data_dir / "index.json").read_bytes())
         pack_path = data_dir / "editions.xz"
         pack_digest = sha256()
         pack_size = 0
@@ -44,32 +58,28 @@ def pack_is_current(data_dir: Path = DATA) -> bool:
             payload = (data_dir / f"v{version}.xml").read_bytes()
             digest = sha256(payload).hexdigest()
             blob_digest = sha1(b"blob " + str(len(payload)).encode() + b"\0" + payload).hexdigest()
-            expected = {
-                "version": version,
-                "date": source.edition_date,
-                "sha256": source.sha256,
-                "size": len(payload),
-                "offset": offset,
-                "title": source.title,
-                "source_file": f"xml/v{version}.xml",
-            }
-        except (KeyError, OSError, TypeError, ValueError):
+            expected = _edition(source, payload, offset)
+        except (OSError, ValueError):
             return False
-        if (
-            digest != source.sha256
-            or blob_digest != source.git_blob_sha1
-            or indexed != PackedEdition.model_validate(expected)
-        ):
+        if digest != source.sha256 or blob_digest != source.git_blob_sha1 or indexed != expected:
             return False
         offset += len(payload)
 
     return index.raw_size == offset
 
 
-def build(preset: int = 9) -> tuple[int, int]:
-    manifest = ProvenanceRegistry.model_validate_json((DATA / "PROVENANCE.json").read_bytes())
-    editions: list[PackedEdition] = []
+class PackSummary(NamedTuple):
+    """Build statistics in the edition-count and byte-size order used by callers."""
+
+    editions: int
+    size_bytes: int
+
+
+def build(preset: int = 9) -> PackSummary:
+    manifest = ProvenanceRegistry.model_validate_json((_DATA / "PROVENANCE.json").read_bytes())
+    editions: list[SnapshotEdition] = []
     payloads: list[bytes] = []
+    offset = 0
     entries = sorted(
         manifest.entries,
         key=lambda row: row.version,
@@ -77,7 +87,7 @@ def build(preset: int = 9) -> tuple[int, int]:
     )
     for row in entries:
         version = row.version
-        path = DATA / f"v{version}.xml"
+        path = _DATA / f"v{version}.xml"
         payload = path.read_bytes()
         if sha256(payload).hexdigest() != row.sha256:
             raise ValueError(f"v{version}: source XML SHA-256 differs from provenance")
@@ -85,46 +95,31 @@ def build(preset: int = 9) -> tuple[int, int]:
         if blob_sha1 != row.git_blob_sha1:
             raise ValueError(f"v{version}: source XML Git blob SHA-1 differs from provenance")
         root = ET.fromstring(payload)
-        expected_title = row.title
-        edition_date = root.get("date")
-        if (
-            not isinstance(edition_date, str)
-            or root.get("title") != expected_title
-            or edition_date != row.edition_date
-        ):
+        if root.get("title") != row.title or root.get("date") != row.edition_date.isoformat():
             raise ValueError(f"v{version}: embedded edition metadata differs from provenance")
-        editions.append(
-            PackedEdition(
-                version=version,
-                date=edition_date,
-                sha256=row.sha256,
-                size=len(payload),
-                offset=sum(len(item) for item in payloads),
-                title=expected_title,
-                source_file=f"xml/v{version}.xml",
-            )
-        )
+        editions.append(_edition(row, payload, offset))
+        offset += len(payload)
         payloads.append(payload)
 
     if not editions:
         raise ValueError("No provenance-verified standards were found")
     pack = lzma.compress(b"".join(payloads), preset=preset)
-    index = StandardPackIndex(
-        format=FORMAT,
+    index = SnapshotIndex(
+        format=_FORMAT,
         latest_version=editions[0].version,
         verified_scope=(
             "byte-identical to locally provenance-verified source XML; not publisher-signed authenticity"
         ),
-        raw_size=sum(map(len, payloads)),
+        raw_size=offset,
         pack_size=len(pack),
         pack_sha256=sha256(pack).hexdigest(),
-        editions=editions,
+        editions=tuple(editions),
     )
-    (DATA / "editions.xz").write_bytes(pack)
-    (DATA / "index.json").write_text(
+    (_DATA / "editions.xz").write_bytes(pack)
+    (_DATA / "index.json").write_text(
         json.dumps(index.model_dump(mode="json"), indent=2) + "\n", encoding="utf-8"
     )
-    return len(editions), len(pack)
+    return PackSummary(editions=len(editions), size_bytes=len(pack))
 
 
 def main() -> int:
@@ -139,8 +134,8 @@ def main() -> int:
         current = pack_is_current()
         print("Standards pack is current" if current else "Standards pack needs rebuilding")
         return 0 if current else 1
-    count, size = build()
-    print(f"Packed {count} editions into {size:,} bytes")
+    summary = build()
+    print(f"Packed {summary.editions} editions into {summary.size_bytes:,} bytes")
     return 0
 
 

@@ -45,7 +45,7 @@ def _clear_snapshot_caches() -> collections.abc.Iterator[None]:
 
 def _valid_index() -> IndexFixture:
     return {
-        "format": snapshots._FORMAT,
+        "format": "siso-ref010-snapshot-pack-1",
         "latest_version": 1,
         "verified_scope": "test fixture",
         "raw_size": 1,
@@ -94,7 +94,7 @@ class _Resource:
         b"not json",
         b"[]",
         json.dumps({"format": "other"}).encode(),
-        json.dumps({"format": snapshots._FORMAT, "latest_version": True}).encode(),
+        json.dumps({"format": "siso-ref010-snapshot-pack-1", "latest_version": True}).encode(),
     ],
 )
 def test_index_rejects_unreadable_and_malformed_data(monkeypatch: pytest.MonkeyPatch, content: bytes) -> None:

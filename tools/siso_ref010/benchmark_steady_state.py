@@ -16,19 +16,29 @@ from hashlib import sha256
 from pathlib import Path
 from statistics import median
 from time import perf_counter_ns
-from typing import Any, TypeVar
+from typing import Any, Final, TypeVar
 
-T = TypeVar("T")
-DEFAULT_CODE = "1.2.225.7.8.7.1"
-MIB = 2**20
+# Direct script runs must use the driver's settings even when benchmarking
+# an older checkout that does not contain this module.
+if __spec__ is not None:
+    from ._environment import checkout_environment
+else:
+    from _environment import checkout_environment
+
+if sys.platform == "darwin" or sys.platform == "linux":
+    import resource
+
+_T = TypeVar("_T")
+_DEFAULT_CODE: Final[str] = "1.2.225.7.8.7.1"
+_MIB: Final[int] = 2**20
 
 
 def current_rss_mib() -> float | None:
     """Current resident bytes, never the lifetime high-water mark."""
     try:
-        if sys.platform.startswith("linux"):
+        if sys.platform == "linux":
             resident_pages = int(Path("/proc/self/statm").read_text().split()[1])
-            return resident_pages * os.sysconf("SC_PAGE_SIZE") / MIB
+            return resident_pages * os.sysconf("SC_PAGE_SIZE") / _MIB
         if sys.platform == "darwin":
 
             class TaskBasicInfo(ctypes.Structure):
@@ -47,7 +57,7 @@ def current_rss_mib() -> float | None:
             info = TaskBasicInfo()
             count = ctypes.c_uint(ctypes.sizeof(info) // ctypes.sizeof(ctypes.c_int))
             status = lib.task_info(lib.mach_task_self(), 20, ctypes.byref(info), ctypes.byref(count))
-            return info.resident_size / MIB if status == 0 else None
+            return info.resident_size / _MIB if status == 0 else None
     except (OSError, ValueError, IndexError, AttributeError):
         return None
     return None
@@ -55,12 +65,13 @@ def current_rss_mib() -> float | None:
 
 def peak_rss_mib() -> float | None:
     """Lifetime high-water RSS; not memory remaining after an operation."""
-    if sys.platform not in ("darwin", "linux"):
+    if sys.platform == "darwin":
+        unit = 1
+    elif sys.platform == "linux":
+        unit = 1024
+    else:
         return None
-    import resource
-
-    unit = 1 if sys.platform == "darwin" else 1024
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit / MIB
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit / _MIB
 
 
 class Measurements:
@@ -68,7 +79,7 @@ class Measurements:
         self.trace = trace
         self.stages: dict[str, dict[str, float | int | None]] = {}
 
-    def run(self, name: str, operation: Callable[[], T], calls: int = 1) -> T:
+    def run(self, name: str, operation: Callable[[], _T], calls: int = 1) -> _T:
         """Keep only the final result; collect outside the timing window."""
         gc.collect()
         if self.trace:
@@ -86,13 +97,13 @@ class Measurements:
             else None,
             "process_current_rss_mib": current_rss_mib(),
             "process_peak_rss_mib": peak_rss_mib(),
-            "traced_retained_mib": retained / MIB if retained is not None else None,
-            "traced_stage_peak_mib": peak / MIB if peak is not None else None,
+            "traced_retained_mib": retained / _MIB if retained is not None else None,
+            "traced_stage_peak_mib": peak / _MIB if peak is not None else None,
         }
         return result
 
 
-def repeat_lookup(describe: Callable[[str], Any], code: str, count: int) -> None:
+def repeat_lookup(describe: Callable[[str], object], code: str, count: int) -> None:
     """Measure the public string-input API, discarding every result as a caller would."""
     for _ in range(count):
         describe(code)
@@ -129,7 +140,8 @@ def checkout_metadata(checkout: Path) -> dict[str, Any]:
 
 def source_provenance(version: int) -> dict[str, int | str]:
     """Hash exact source bytes after all measured stages and tracing have finished."""
-    from siso_ref010.snapshots import read_snapshot_bytes
+    # Reading the target checkout before tracing would warm the runtime under test.
+    from siso_ref010.snapshots import read_snapshot_bytes  # noqa: PLC0415
 
     payload = read_snapshot_bytes(version)
     return {"sha256": sha256(payload).hexdigest(), "size": len(payload)}
@@ -144,10 +156,11 @@ def measure_child(
     measurements = Measurements(trace)
     if trace:
         tracemalloc.start()
-    import pydantic
+    # This same script runs against different checkouts. Trace their imports from the first byte.
+    import pydantic  # noqa: PLC0415
 
-    from siso_ref010.api import SisoRef010API
-    from siso_ref010.sources import BUNDLED_STANDARD_SOURCE
+    from siso_ref010.api import SisoRef010API  # noqa: PLC0415
+    from siso_ref010.sources import BUNDLED_STANDARD_SOURCE  # noqa: PLC0415
 
     measurements.run("after_imports", lambda: None)
     api = measurements.run("load", lambda: SisoRef010API.from_source(BUNDLED_STANDARD_SOURCE, version))
@@ -191,7 +204,7 @@ def sample(checkout: Path, version: int, code: str, count: int, warmup: bool, tr
         command.append("--warmup")
     if trace:
         command.append("--trace")
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(checkout / "src"), str(checkout))))
+    env = checkout_environment(checkout)
     result = subprocess.run(command, cwd=checkout, env=env, check=True, capture_output=True, text=True)
     return json.loads(result.stdout)
 
@@ -240,7 +253,7 @@ def main() -> int:
     parser.add_argument("--versions", nargs="+", type=int)
     parser.add_argument("--iterations", type=int, default=3)
     parser.add_argument("--lookups", type=int, default=10000)
-    parser.add_argument("--code", default=DEFAULT_CODE)
+    parser.add_argument("--code", default=_DEFAULT_CODE)
     parser.add_argument("--warmup", action="store_true")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--child", type=int, help=argparse.SUPPRESS)

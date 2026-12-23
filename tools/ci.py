@@ -8,10 +8,13 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Final
 
 from packaging.version import Version
 
-WHEELHOUSE_REQUIREMENTS = (
+from siso_ref010 import SisoRef010API
+
+_WHEELHOUSE_REQUIREMENTS: Final[tuple[str, ...]] = (
     "pydantic>=2.7,<3",
     "setuptools>=77",
     "setuptools-scm>=10,<11",
@@ -44,8 +47,6 @@ def _index_check() -> tuple[str, ...]:
 
 
 def _edition_endpoints() -> tuple[int, ...]:
-    from siso_ref010 import SisoRef010API
-
     versions = SisoRef010API.bundled_versions().versions
     if not versions:
         raise ValueError("No bundled editions are available for endpoint checks")
@@ -70,10 +71,10 @@ def _quality_commands(*, full: bool) -> tuple[tuple[str, ...], ...]:
         *data_checks,
         _python_module("pre_commit", "run", "--all-files"),
         _python_module("ruff", "check", "."),
-        _python_module("ruff", "check", "tests", "--select", "ANN"),
         _python_module("ruff", "format", "--check", "."),
         _python_module("pyright"),
         _python_module("pyright", "--project", "pyright-tests.json"),
+        _python_module("pyright", "--verifytypes", "siso_ref010", "--ignoreexternal"),
     )
     if full:
         return (
@@ -111,8 +112,8 @@ def _package_checks(*, verify_wheel: bool, verify_sdist: bool, expected_version:
         if result:
             return result
 
-        wheels = tuple(sorted(distribution_directory.glob("siso_ref010-*.whl")))
-        sdists = tuple(sorted(distribution_directory.glob("siso_ref010-*.tar.gz")))
+        wheels = list(distribution_directory.glob("siso_ref010-*.whl"))
+        sdists = list(distribution_directory.glob("siso_ref010-*.tar.gz"))
         if len(wheels) != 1 or len(sdists) != 1:
             print(
                 f"Expected one wheel and one sdist; found {len(wheels)} wheels and {len(sdists)} sdists",
@@ -132,7 +133,7 @@ def _package_checks(*, verify_wheel: bool, verify_sdist: bool, expected_version:
                     "--only-binary=:all:",
                     "--dest",
                     str(wheelhouse),
-                    *WHEELHOUSE_REQUIREMENTS,
+                    *_WHEELHOUSE_REQUIREMENTS,
                 )
             )
             if result:

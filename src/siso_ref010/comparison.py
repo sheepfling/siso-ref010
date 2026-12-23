@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
-from typing import Literal
+from dataclasses import dataclass
+from typing import Annotated, ClassVar, Literal, Self, TypeAlias, get_args
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
+from ._catalog import ReferenceCatalog
 from ._version import __version__
-from .catalog import ReferenceCatalog
+from .errors import SisoRef010ValueError
 from .inspection import (
     EditionInspector,
     EditionValue,
@@ -19,26 +21,65 @@ from .inspection import (
     ResolutionStatus,
 )
 from .models.entity import EntityType
-from .models.standard import EntityTypeStandard, TableAnnotation
+from .models.standard import Attributes, EntityTypeStandard, Metadata, TableAnnotation
 from .parsing.xml import EntityTypeXmlParser
 from .sources import BUNDLED_STANDARD_SOURCE, StandardSource
 
-ComparisonScope = Literal["all", "entities", "enumerations"]
-ChangeAction = Literal["added", "removed", "modified", "moved", "recoded"]
-RecordScope = Literal["entity", "enumeration_table", "enumeration_value"]
-IdentityMatch = Literal["uuid", "code", "unmatched", "ambiguous_uuid", "ambiguous_code"]
-ChangeCategory = Literal[
+__all__ = [
+    "AddedByScope",
+    "ApplicationMigration",
+    "ChangeAction",
+    "ChangeAssessment",
+    "ChangeCategory",
+    "ChangeCounts",
+    "ChangeOrigin",
+    "ChangeReasonCode",
+    "ChangeReference",
+    "ComparisonScope",
+    "Compatibility",
+    "ConciseChange",
+    "ConciseEditionDiff",
+    "ConciseRecord",
+    "DefaultQueueDisposition",
+    "EditionChange",
+    "EditionDiff",
+    "EditionDiffSummary",
+    "FieldDelta",
+    "HistoryPoint",
+    "IdentityDiagnosticCode",
+    "IdentityMatch",
+    "RecommendationCode",
+    "RecordScope",
+    "ReviewPriority",
+    "ReviewQueuePage",
+    "SemanticMeaning",
+    "SourceHashes",
+    "UnassessedAssessmentCounts",
+    "UnassessedMeaningCounts",
+    "ValueHistory",
+    "ValueRecord",
+    "compare_editions",
+    "entity_history",
+    "enumeration_history",
+]
+
+
+ComparisonScope: TypeAlias = Literal["all", "entities", "enumerations"]
+ChangeAction: TypeAlias = Literal["added", "removed", "modified", "moved", "recoded"]
+RecordScope: TypeAlias = Literal["entity", "enumeration_table", "enumeration_value"]
+IdentityMatch: TypeAlias = Literal["uuid", "code", "unmatched", "ambiguous_uuid", "ambiguous_code"]
+ChangeCategory: TypeAlias = Literal[
     "semantic", "relationship", "lifecycle", "documentation", "provenance", "raw_metadata"
 ]
-Compatibility = Literal[
+Compatibility: TypeAlias = Literal[
     "unchanged", "additive", "potentially_breaking", "breaking", "not_applicable", "not_assessed"
 ]
-SemanticMeaning = Literal["unchanged", "changed", "not_applicable", "not_assessed"]
-ApplicationMigration = Literal["none", "recommended", "required", "not_applicable", "not_assessed"]
-ReviewPriority = Literal["none", "low", "medium", "high"]
-ChangeOrigin = Literal["direct", "derived", "mixed"]
-DefaultQueueDisposition = Literal["included", "excluded_low_priority", "excluded_no_priority"]
-ChangeReasonCode = Literal[
+SemanticMeaning: TypeAlias = Literal["unchanged", "changed", "not_applicable", "not_assessed"]
+ApplicationMigration: TypeAlias = Literal["none", "recommended", "required", "not_applicable", "not_assessed"]
+ReviewPriority: TypeAlias = Literal["none", "low", "medium", "high"]
+ChangeOrigin: TypeAlias = Literal["direct", "derived", "mixed"]
+DefaultQueueDisposition: TypeAlias = Literal["included", "excluded_low_priority", "excluded_no_priority"]
+ChangeReasonCode: TypeAlias = Literal[
     "record_added",
     "record_removed",
     "entity_identifier_changed",
@@ -58,7 +99,7 @@ ChangeReasonCode = Literal[
     "possible_code_reuse",
     "other_field_changed",
 ]
-RecommendationCode = Literal[
+RecommendationCode: TypeAlias = Literal[
     "review_new_value_if_consumed",
     "check_removed_value_references",
     "validate_enum_width_against_wire_field",
@@ -71,7 +112,7 @@ RecommendationCode = Literal[
     "resolve_identity_manually",
     "inspect_ancestor_change",
 ]
-IdentityDiagnosticCode = Literal[
+IdentityDiagnosticCode: TypeAlias = Literal[
     "duplicate_uuid",
     "duplicate_code",
     "uuid_changed_at_stable_code",
@@ -79,49 +120,88 @@ IdentityDiagnosticCode = Literal[
 ]
 
 
-class ComparisonModel(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class _ComparisonModel(BaseModel):
+    """Keep the same validation rules across detailed and concise comparison reports."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid", validate_default=True)
 
 
-class ValueRecord(ComparisonModel):
+class ValueRecord(_ComparisonModel):
     """One value as exposed by an edition, with its source identity and metadata."""
 
-    scope: RecordScope
-    identifier: str
-    stable_id: str | None = None
-    path: tuple[int, ...] = ()
-    path_labels: tuple[str, ...] = ()
-    table_uid: int | None = None
-    reference_uid: int | None = None
-    value: int | None = None
-    value_min: int | None = None
-    value_max: int | None = None
-    name: str | None = None
-    applicability: str | None = None
-    size: int | None = None
-    description: str | None = None
-    tag: str | None = None
-    status: str | None = None
-    deprecated: bool = False
-    base_uuid: str | None = None
-    retired: bool | None = None
-    footnote: str | None = None
-    attributes: tuple[tuple[str, str], ...] = ()
-    metadata: tuple[tuple[str, str], ...] = ()
-    change_requests: tuple[tuple[int, int], ...] = ()
-    annotations: tuple[TableAnnotation, ...] = ()
+    scope: Annotated[RecordScope, Field(description="Kind of source record identified by this entry.")]
+    identifier: Annotated[str, Field(description="Lookup identifier within the record scope.")]
+    stable_id: Annotated[
+        str | None,
+        Field(description="Source identity used to track the record across editions, if available."),
+    ] = None
+    path: Annotated[
+        tuple[int, ...],
+        Field(description="Numeric entity fields in hierarchy order, empty for non-entity records."),
+    ] = ()
+    path_labels: Annotated[
+        tuple[str, ...], Field(description="Source labels along the entity hierarchy.")
+    ] = ()
+    table_uid: Annotated[int | None, Field(description="UID of the source enumeration table.")] = None
+    reference_uid: Annotated[
+        int | None, Field(description="UID of the table referenced by the entity hierarchy.")
+    ] = None
+    value: Annotated[
+        int | None, Field(description="Scalar code, absent for ranges and records without a single code.")
+    ] = None
+    value_min: Annotated[int | None, Field(description="Inclusive lower bound of a source range.")] = None
+    value_max: Annotated[int | None, Field(description="Inclusive upper bound of a source range.")] = None
+    name: Annotated[str | None, Field(description="Enumeration table name as declared in the source.")] = None
+    applicability: Annotated[
+        str | None, Field(description="Source expression restricting where the table applies.")
+    ] = None
+    size: Annotated[int | None, Field(description="Declared table width in bits.")] = None
+    description: Annotated[
+        str | None, Field(description="Label supplied by the source record, when available.")
+    ] = None
+    tag: Annotated[str | None, Field(description="Local XML name of the source element.")] = None
+    status: Annotated[
+        str | None, Field(description="Lifecycle status reported in the source, when present.")
+    ] = None
+    deprecated: Annotated[bool, Field(description="Whether the source marks this value deprecated.")] = False
+    base_uuid: Annotated[str | None, Field(description="Source UUID linking this record to its base.")] = None
+    retired: Annotated[bool | None, Field(description="Retirement flag when supplied by the source.")] = None
+    footnote: Annotated[str | None, Field(description="Note attached to this source record.")] = None
+    attributes: Annotated[
+        Attributes,
+        Field(description="Name and value pairs preserved from the XML attributes."),
+    ] = ()
+    metadata: Annotated[
+        Metadata,
+        Field(description="Supplementary metadata pairs retained from the source."),
+    ] = ()
+    change_requests: Annotated[
+        tuple[tuple[int, int], ...], Field(description="Change request intervals recorded for this element.")
+    ] = ()
+    annotations: Annotated[
+        tuple[TableAnnotation, ...], Field(description="Descriptions and headers attached to the table.")
+    ] = ()
 
 
-class ChangeAssessment(ComparisonModel):
+class ChangeAssessment(_ComparisonModel):
     """Separate encoding, lookup, semantic, and application-level assessments."""
 
-    wire_encoding: Compatibility = "not_assessed"
-    identifier_resolution: Compatibility = "not_assessed"
-    semantic_meaning: SemanticMeaning = "not_assessed"
-    application_migration: ApplicationMigration = "not_assessed"
+    wire_encoding: Annotated[
+        Compatibility, Field(description="Compatibility of the encoded representation across editions.")
+    ] = "not_assessed"
+    identifier_resolution: Annotated[
+        Compatibility, Field(description="Compatibility of lookups using the original identifier.")
+    ] = "not_assessed"
+    semantic_meaning: Annotated[
+        SemanticMeaning, Field(description="Assessment of whether the represented meaning changed.")
+    ] = "not_assessed"
+    application_migration: Annotated[
+        ApplicationMigration, Field(description="Action needed by applications using the earlier edition.")
+    ] = "not_assessed"
 
     @property
     def is_material(self) -> bool:
+        """Whether any dimension changed, needs action or remains unassessed."""
         return (
             self.wire_encoding not in {"unchanged", "not_applicable"}
             or self.identifier_resolution not in {"unchanged", "not_applicable"}
@@ -130,34 +210,67 @@ class ChangeAssessment(ComparisonModel):
         )
 
 
-class ChangeReference(ComparisonModel):
+class ChangeReference(_ComparisonModel):
     """Stable identity for a change that caused an inherited result."""
 
-    scope: RecordScope
-    identifier: str
-    stable_id: str | None = None
+    scope: Annotated[RecordScope, Field(description="Kind of source record identified by this entry.")]
+    identifier: Annotated[str, Field(description="Lookup identifier within the record scope.")]
+    stable_id: Annotated[
+        str | None,
+        Field(description="Source identity used to track the record across editions, if available."),
+    ] = None
 
 
-class EditionChange(ComparisonModel):
+class EditionChange(_ComparisonModel):
     """A changed value or source record between two editions."""
 
-    action: ChangeAction
-    scope: RecordScope
-    identifier: str
-    stable_id: str | None = None
-    identity_match: IdentityMatch = "unmatched"
-    identity_diagnostics: tuple[IdentityDiagnosticCode, ...] = ()
-    changed_fields: tuple[str, ...] = ()
-    categories: tuple[ChangeCategory, ...] = ()
-    assessment: ChangeAssessment = ChangeAssessment()
-    review_priority: ReviewPriority = "none"
-    review_disposition: DefaultQueueDisposition = "excluded_no_priority"
-    reason_codes: tuple[ChangeReasonCode, ...] = ()
-    recommendation_codes: tuple[RecommendationCode, ...] = ()
-    origin: ChangeOrigin = "direct"
-    caused_by: tuple[ChangeReference, ...] = ()
-    before: ValueRecord | None = None
-    after: ValueRecord | None = None
+    action: Annotated[ChangeAction, Field(description="Structural change detected between the two editions.")]
+    scope: Annotated[RecordScope, Field(description="Kind of source record identified by this entry.")]
+    identifier: Annotated[str, Field(description="Lookup identifier within the record scope.")]
+    stable_id: Annotated[
+        str | None,
+        Field(description="Source identity used to track the record across editions, if available."),
+    ] = None
+    identity_match: Annotated[
+        IdentityMatch, Field(description="Evidence used to pair records across editions.")
+    ] = "unmatched"
+    identity_diagnostics: Annotated[
+        tuple[IdentityDiagnosticCode, ...],
+        Field(description="Reasons a record identity may be ambiguous or unreliable."),
+    ] = ()
+    changed_fields: Annotated[
+        tuple[str, ...], Field(description="Record fields whose values differ between editions.")
+    ] = ()
+    categories: Annotated[
+        tuple[ChangeCategory, ...], Field(description="Aspects of the record affected by this change.")
+    ] = ()
+    assessment: Annotated[
+        ChangeAssessment, Field(description="Compatibility and migration implications of this change.")
+    ] = ChangeAssessment()
+    review_priority: Annotated[ReviewPriority, Field(description="Urgency of human review.")] = "none"
+    review_disposition: Annotated[
+        DefaultQueueDisposition,
+        Field(description="Whether the default review queue includes this change and why."),
+    ] = "excluded_no_priority"
+    reason_codes: Annotated[
+        tuple[ChangeReasonCode, ...], Field(description="Factors behind the assigned review priority.")
+    ] = ()
+    recommendation_codes: Annotated[
+        tuple[RecommendationCode, ...],
+        Field(description="Suggested actions for consumers of the changed record."),
+    ] = ()
+    origin: Annotated[
+        ChangeOrigin, Field(description="Whether the change is direct, inherited, or both.")
+    ] = "direct"
+    caused_by: Annotated[
+        tuple[ChangeReference, ...], Field(description="Upstream changes responsible for inherited effects.")
+    ] = ()
+    before: Annotated[
+        ValueRecord | None, Field(description="Source record in the starting edition, absent for additions.")
+    ] = None
+    after: Annotated[
+        ValueRecord | None, Field(description="Source record in the target edition, absent for removals.")
+    ] = None
 
     @property
     def compatibility(self) -> Compatibility:
@@ -165,54 +278,92 @@ class EditionChange(ComparisonModel):
         return self.assessment.wire_encoding
 
 
-class ChangeCounts(ComparisonModel):
-    added: int = 0
-    removed: int = 0
-    modified: int = 0
-    moved: int = 0
-    recoded: int = 0
+class ChangeCounts(_ComparisonModel):
+    """Comparison totals by action before limiting the returned changes."""
+
+    added: Annotated[int, Field(description="Records found only in the target edition.")] = 0
+    removed: Annotated[int, Field(description="Records found only in the starting edition.")] = 0
+    modified: Annotated[
+        int, Field(description="Matched records with changed details at the same identifier.")
+    ] = 0
+    moved: Annotated[int, Field(description="Records classified as moving within the hierarchy.")] = 0
+    recoded: Annotated[int, Field(description="Records classified as receiving a different code.")] = 0
 
 
-class SourceHashes(ComparisonModel):
-    from_sha256: str = ""
-    to_sha256: str = ""
+class SourceHashes(_ComparisonModel):
+    """XML digests identifying both inputs to a comparison."""
+
+    from_sha256: Annotated[str, Field(description="SHA-256 digest of the starting edition XML.")] = ""
+    to_sha256: Annotated[str, Field(description="SHA-256 digest of the target edition XML.")] = ""
 
 
-class AddedByScope(ComparisonModel):
-    entity_types: int = 0
-    enumeration_values: int = 0
-    enumeration_tables: int = 0
+class AddedByScope(_ComparisonModel):
+    """Breakdown of records added in the target edition."""
+
+    entity_types: Annotated[int, Field(description="Entity records added in the target edition.")] = 0
+    enumeration_values: Annotated[
+        int, Field(description="Enumeration value records added in the target edition.")
+    ] = 0
+    enumeration_tables: Annotated[
+        int, Field(description="Enumeration tables added in the target edition.")
+    ] = 0
 
 
-class UnassessedMeaningCounts(ComparisonModel):
-    new_catalog_records: int = 0
-    changed_base_uuid_relationships: int = 0
-    other: int = 0
+class UnassessedMeaningCounts(_ComparisonModel):
+    """Reasons a comparison could not establish semantic equivalence."""
+
+    new_catalog_records: Annotated[
+        int, Field(description="Additions whose meaning could not be assessed against a prior record.")
+    ] = 0
+    changed_base_uuid_relationships: Annotated[
+        int, Field(description="Unassessed changes involving a base UUID relationship.")
+    ] = 0
+    other: Annotated[int, Field(description="Remaining changes with unassessed meaning.")] = 0
 
 
-class UnassessedAssessmentCounts(ComparisonModel):
-    wire_encoding: int = 0
-    identifier_resolution: int = 0
-    semantic_meaning: int = 0
-    application_migration: int = 0
+class UnassessedAssessmentCounts(_ComparisonModel):
+    """Changes lacking an assessment, counted independently by dimension."""
+
+    wire_encoding: Annotated[int, Field(description="Changes with no wire compatibility assessment.")] = 0
+    identifier_resolution: Annotated[
+        int, Field(description="Changes with no lookup compatibility assessment.")
+    ] = 0
+    semantic_meaning: Annotated[int, Field(description="Changes with no semantic assessment.")] = 0
+    application_migration: Annotated[int, Field(description="Changes with no migration assessment.")] = 0
 
 
-class EditionDiff(ComparisonModel):
+class EditionDiff(_ComparisonModel):
     """Complete audit report; use its methods for summary, concise, or queue views."""
 
-    report_type: Literal["audit"] = "audit"
-    schema_version: Literal[5] = 5
-    generator_version: str = __version__
-    from_version: int
-    to_version: int
-    source_sha256: SourceHashes = SourceHashes()
-    scope: ComparisonScope
-    changes: tuple[EditionChange, ...]
-    total: int
-    truncated: bool
-    counts: ChangeCounts
+    report_type: Annotated[
+        Literal["audit"], Field(description="Discriminator identifying the comparison report format.")
+    ] = "audit"
+    schema_version: Annotated[Literal[5], Field(description="Version of the comparison report schema.")] = 5
+    generator_version: Annotated[str, Field(description="Toolkit version used for the diff.")] = __version__
+    from_version: Annotated[int, Field(description="Starting edition number for the comparison.")]
+    to_version: Annotated[int, Field(description="Target edition number for the comparison.")]
+    source_sha256: Annotated[
+        SourceHashes, Field(description="Digests of the XML inputs to this comparison.")
+    ] = SourceHashes()
+    scope: Annotated[
+        ComparisonScope,
+        Field(description="Selection of entity or enumeration records included in the comparison."),
+    ]
+    changes: Annotated[tuple[EditionChange, ...], Field(description="Change records included in this view.")]
+    total: Annotated[
+        int, Field(description="Number of changes matching the selection before limiting the result.")
+    ]
+    truncated: Annotated[
+        bool, Field(description="Whether the result omits changes from the complete comparison.")
+    ]
+    counts: Annotated[ChangeCounts, Field(description="Number of changes in each action category.")]
 
     def summary(self) -> EditionDiffSummary:
+        """Summarize all changes and preview the review queue.
+
+        Raises:
+            ValueError: The diff was truncated. Compare again with ``limit=None``.
+        """
         if self.truncated:
             raise ValueError("A complete edition summary requires an untruncated diff; use limit=None")
         added = [change for change in self.changes if change.action == "added"]
@@ -305,8 +456,7 @@ class EditionDiff(ComparisonModel):
                 other=len(meaning_unassessed) - unassessed_additions - unassessed_relationships,
             ),
             review_preview=tuple(
-                _concise_change(change).model_copy(update={"record_before": None, "record_after": None})
-                for change in reviewable[:10]
+                _concise_change(change, include_records=False) for change in reviewable[:10]
             ),
         )
 
@@ -324,19 +474,42 @@ class EditionDiff(ComparisonModel):
         semantic_meaning: SemanticMeaning | None = None,
         application_migration: ApplicationMigration | None = None,
     ) -> ReviewQueuePage:
-        """Return risk-ranked review items or explicitly selected lower-priority items."""
+        """Return risk-ranked review items or explicitly selected lower-priority items.
+
+        Raises:
+            ValueError: The diff is incomplete or the requested page is invalid.
+            SisoRef010ValueError: A filter value is outside its declared domain.
+        """
         if self.truncated:
             raise ValueError("A complete review queue requires an untruncated diff; use limit=None")
         if type(limit) is not int or limit < 1:
             raise ValueError("limit must be a positive integer")
         if type(offset) is not int or offset < 0:
             raise ValueError("offset must be a nonnegative integer")
+
+        def check_filter(name: str, value: str | None, domain: object) -> None:
+            choices = get_args(domain)
+            if value is not None and value not in choices:
+                raise SisoRef010ValueError(
+                    f"Unsupported review filter {name}={value!r}",
+                    code="invalid_review_filter",
+                    context={"field": name, "value": value, "choices": choices},
+                )
+
+        check_filter("priority", priority, ReviewPriority)
+        check_filter("compatibility", compatibility, Compatibility)
+        check_filter("scope", scope, RecordScope)
+        check_filter("action", action, ChangeAction)
+        check_filter("category", category, ChangeCategory)
+        check_filter("identifier_resolution", identifier_resolution, Compatibility)
+        check_filter("semantic_meaning", semantic_meaning, SemanticMeaning)
+        check_filter("application_migration", application_migration, ApplicationMigration)
         rows = _rank_review_changes(
             self.changes,
             include_low_priority=priority == "low" or category is not None,
             include_no_priority=priority == "none",
         )
-        selected = tuple(
+        selected = [
             change
             for change in rows
             if (priority is None or change.review_priority == priority)
@@ -353,7 +526,7 @@ class EditionDiff(ComparisonModel):
             and (scope is None or change.scope == scope)
             and (action is None or change.action == action)
             and (category is None or category in change.categories)
-        )
+        ]
         page = selected[offset : offset + limit]
         return ReviewQueuePage(
             report_type="review_queue",
@@ -377,10 +550,7 @@ class EditionDiff(ComparisonModel):
 
     def concise(self) -> ConciseEditionDiff:
         """Return a consumer-facing projection without full before/after snapshots."""
-        changes_list: list[ConciseChange] = []
-        for change in self.changes:
-            changes_list.append(_concise_change(change))
-        changes = tuple(changes_list)
+        changes = tuple(_concise_change(change) for change in self.changes)
         return ConciseEditionDiff(
             report_type="concise",
             from_version=self.from_version,
@@ -396,54 +566,104 @@ class EditionDiff(ComparisonModel):
         )
 
 
-class FieldDelta(ComparisonModel):
+class FieldDelta(_ComparisonModel):
     """One normalized field change with its old and new values."""
 
-    name: str
-    before: object | None
-    after: object | None
+    name: Annotated[str, Field(description="Record field whose normalized value changed.")]
+    before: Annotated[object | None, Field(description="Normalized field value in the starting edition.")]
+    after: Annotated[object | None, Field(description="Normalized field value in the target edition.")]
 
 
-class ConciseRecord(ComparisonModel):
-    scope: RecordScope
-    stable_id: str | None = None
-    label: str | None = None
-    path: tuple[int, ...] = ()
-    table_uid: int | None = None
-    value: int | None = None
-    value_min: int | None = None
-    value_max: int | None = None
-    name: str | None = None
-    size: int | None = None
-    applicability: str | None = None
-    status: str | None = None
-    deprecated: bool = False
-    base_uuid: str | None = None
-    retired: bool | None = None
+class ConciseRecord(_ComparisonModel):
+    """Lookup and lifecycle details retained in a concise comparison."""
+
+    scope: Annotated[RecordScope, Field(description="Kind of source record identified by this entry.")]
+    stable_id: Annotated[
+        str | None,
+        Field(description="Source identity used to track the record across editions, if available."),
+    ] = None
+    label: Annotated[str | None, Field(description="Display label for the changed record.")] = None
+    path: Annotated[
+        tuple[int, ...],
+        Field(description="Numeric entity fields in hierarchy order, empty for non-entity records."),
+    ] = ()
+    table_uid: Annotated[int | None, Field(description="UID of the source enumeration table.")] = None
+    value: Annotated[
+        int | None, Field(description="Scalar code, absent for ranges and records without a single code.")
+    ] = None
+    value_min: Annotated[int | None, Field(description="Inclusive lower bound of a source range.")] = None
+    value_max: Annotated[int | None, Field(description="Inclusive upper bound of a source range.")] = None
+    name: Annotated[str | None, Field(description="Enumeration table name as declared in the source.")] = None
+    size: Annotated[int | None, Field(description="Declared table width in bits.")] = None
+    applicability: Annotated[
+        str | None, Field(description="Source expression restricting where the table applies.")
+    ] = None
+    status: Annotated[
+        str | None, Field(description="Lifecycle status reported in the source, when present.")
+    ] = None
+    deprecated: Annotated[bool, Field(description="Whether the source marks this value deprecated.")] = False
+    base_uuid: Annotated[str | None, Field(description="Source UUID linking this record to its base.")] = None
+    retired: Annotated[bool | None, Field(description="Retirement flag when supplied by the source.")] = None
 
 
-class ConciseChange(ComparisonModel):
-    scope: RecordScope
-    identifier: str
-    stable_id: str | None = None
-    identity_match: IdentityMatch = "unmatched"
-    action: ChangeAction
-    categories: tuple[ChangeCategory, ...]
-    identity_diagnostics: tuple[IdentityDiagnosticCode, ...]
-    assessment: ChangeAssessment
-    review_priority: ReviewPriority
-    review_disposition: DefaultQueueDisposition
-    reason_codes: tuple[ChangeReasonCode, ...]
-    recommendation_codes: tuple[RecommendationCode, ...]
-    origin: ChangeOrigin
-    caused_by: tuple[ChangeReference, ...] = ()
-    label: str | None = None
-    path: tuple[int, ...] = ()
-    table_uid: int | None = None
-    value: int | None = None
-    record_before: ConciseRecord | None = None
-    record_after: ConciseRecord | None = None
-    fields: tuple[FieldDelta, ...]
+class ConciseChange(_ComparisonModel):
+    """Review information and field deltas without full source records."""
+
+    scope: Annotated[RecordScope, Field(description="Kind of source record identified by this entry.")]
+    identifier: Annotated[str, Field(description="Lookup identifier within the record scope.")]
+    stable_id: Annotated[
+        str | None,
+        Field(description="Source identity used to track the record across editions, if available."),
+    ] = None
+    identity_match: Annotated[
+        IdentityMatch, Field(description="Evidence used to pair records across editions.")
+    ] = "unmatched"
+    action: Annotated[ChangeAction, Field(description="Structural change detected between the two editions.")]
+    categories: Annotated[
+        tuple[ChangeCategory, ...], Field(description="Aspects of the record affected by this change.")
+    ]
+    identity_diagnostics: Annotated[
+        tuple[IdentityDiagnosticCode, ...],
+        Field(description="Reasons a record identity may be ambiguous or unreliable."),
+    ]
+    assessment: Annotated[
+        ChangeAssessment, Field(description="Compatibility and migration implications of this change.")
+    ]
+    review_priority: Annotated[ReviewPriority, Field(description="Urgency of human review.")]
+    review_disposition: Annotated[
+        DefaultQueueDisposition,
+        Field(description="Whether the default review queue includes this change and why."),
+    ]
+    reason_codes: Annotated[
+        tuple[ChangeReasonCode, ...], Field(description="Factors behind the assigned review priority.")
+    ]
+    recommendation_codes: Annotated[
+        tuple[RecommendationCode, ...],
+        Field(description="Suggested actions for consumers of the changed record."),
+    ]
+    origin: Annotated[ChangeOrigin, Field(description="Whether the change is direct, inherited, or both.")]
+    caused_by: Annotated[
+        tuple[ChangeReference, ...], Field(description="Upstream changes responsible for inherited effects.")
+    ] = ()
+    label: Annotated[str | None, Field(description="Display label for the changed record.")] = None
+    path: Annotated[
+        tuple[int, ...],
+        Field(description="Numeric entity fields in hierarchy order, empty for non-entity records."),
+    ] = ()
+    table_uid: Annotated[int | None, Field(description="UID of the source enumeration table.")] = None
+    value: Annotated[
+        int | None, Field(description="Scalar code, absent for ranges and records without a single code.")
+    ] = None
+    record_before: Annotated[
+        ConciseRecord | None, Field(description="Compact representation of the original record, if present.")
+    ] = None
+    record_after: Annotated[
+        ConciseRecord | None, Field(description="Compact representation of the target record, if present.")
+    ] = None
+    fields: Annotated[
+        tuple[FieldDelta, ...],
+        Field(description="Differences between corresponding normalized field values."),
+    ]
 
     @property
     def compatibility(self) -> Compatibility:
@@ -451,71 +671,115 @@ class ConciseChange(ComparisonModel):
         return self.assessment.wire_encoding
 
 
-class ConciseEditionDiff(ComparisonModel):
+class ConciseEditionDiff(_ComparisonModel):
     """Normalized change records without full source snapshots."""
 
-    report_type: Literal["concise"] = "concise"
-    schema_version: Literal[5]
-    generator_version: str
-    from_version: int
-    to_version: int
-    source_sha256: SourceHashes
-    scope: ComparisonScope
-    changes: tuple[ConciseChange, ...]
-    total: int
-    truncated: bool
-    counts: ChangeCounts
+    report_type: Annotated[
+        Literal["concise"], Field(description="Discriminator identifying the comparison report format.")
+    ] = "concise"
+    schema_version: Annotated[Literal[5], Field(description="Version of the comparison report schema.")]
+    generator_version: Annotated[str, Field(description="Toolkit version used for the diff.")]
+    from_version: Annotated[int, Field(description="Starting edition number for the comparison.")]
+    to_version: Annotated[int, Field(description="Target edition number for the comparison.")]
+    source_sha256: Annotated[SourceHashes, Field(description="Digests of the XML inputs to this comparison.")]
+    scope: Annotated[
+        ComparisonScope,
+        Field(description="Selection of entity or enumeration records included in the comparison."),
+    ]
+    changes: Annotated[tuple[ConciseChange, ...], Field(description="Change records included in this view.")]
+    total: Annotated[
+        int, Field(description="Number of changes matching the selection before limiting the result.")
+    ]
+    truncated: Annotated[
+        bool, Field(description="Whether the result omits changes from the complete comparison.")
+    ]
+    counts: Annotated[ChangeCounts, Field(description="Number of changes in each action category.")]
 
 
-class EditionDiffSummary(ComparisonModel):
+class EditionDiffSummary(_ComparisonModel):
     """Bounded counts, assessment totals, and a short review preview."""
 
-    report_type: Literal["summary"] = "summary"
-    schema_version: Literal[5]
-    generator_version: str
-    from_version: int
-    to_version: int
-    scope: ComparisonScope
-    source_sha256: SourceHashes
-    total: int
-    counts: ChangeCounts
-    added_by_scope: AddedByScope
-    new_deprecations: int
-    newly_retired: int
-    relationship_changes: int
-    table_size_changes: int
-    status_cleanups: int
-    table_status_cleanups: int
-    derived_changes: int
-    review_queue_count: int
-    high_priority_count: int
-    medium_priority_count: int
-    other_priority_count: int
-    low_priority_omitted_count: int
-    explicit_filter_only_count: int
-    unassessed_assessment_counts: UnassessedAssessmentCounts
-    unassessed_semantic_meaning_by_change: UnassessedMeaningCounts
-    review_preview: tuple[ConciseChange, ...]
+    report_type: Annotated[
+        Literal["summary"], Field(description="Discriminator identifying the comparison report format.")
+    ] = "summary"
+    schema_version: Annotated[Literal[5], Field(description="Version of the comparison report schema.")]
+    generator_version: Annotated[str, Field(description="Toolkit version used for the diff.")]
+    from_version: Annotated[int, Field(description="Starting edition number for the comparison.")]
+    to_version: Annotated[int, Field(description="Target edition number for the comparison.")]
+    scope: Annotated[
+        ComparisonScope,
+        Field(description="Selection of entity or enumeration records included in the comparison."),
+    ]
+    source_sha256: Annotated[SourceHashes, Field(description="Digests of the XML inputs to this comparison.")]
+    total: Annotated[
+        int, Field(description="Number of changes matching the selection before limiting the result.")
+    ]
+    counts: Annotated[ChangeCounts, Field(description="Number of changes in each action category.")]
+    added_by_scope: Annotated[AddedByScope, Field(description="Additions grouped by source record kind.")]
+    new_deprecations: Annotated[int, Field(description="Records newly marked as deprecated.")]
+    newly_retired: Annotated[int, Field(description="Records newly marked as retired.")]
+    relationship_changes: Annotated[
+        int, Field(description="Records whose base UUID changed between editions.")
+    ]
+    table_size_changes: Annotated[int, Field(description="Changes to the declared bit width of a table.")]
+    status_cleanups: Annotated[
+        int, Field(description="Non-table records with only the new status marker cleared.")
+    ]
+    table_status_cleanups: Annotated[int, Field(description="Status cleanups affecting enumeration tables.")]
+    derived_changes: Annotated[int, Field(description="Changes inherited from other records.")]
+    review_queue_count: Annotated[int, Field(description="Changes selected by the default review policy.")]
+    high_priority_count: Annotated[int, Field(description="Changes assigned high review priority.")]
+    medium_priority_count: Annotated[int, Field(description="Changes assigned medium review priority.")]
+    other_priority_count: Annotated[
+        int, Field(description="Default queue entries outside the high and medium priority groups.")
+    ]
+    low_priority_omitted_count: Annotated[
+        int, Field(description="Low-priority changes excluded from the default queue.")
+    ]
+    explicit_filter_only_count: Annotated[
+        int, Field(description="Changes requiring explicit selection due to lack of priority.")
+    ]
+    unassessed_assessment_counts: Annotated[
+        UnassessedAssessmentCounts,
+        Field(description="Counts of missing assessments by compatibility dimension."),
+    ]
+    unassessed_semantic_meaning_by_change: Annotated[
+        UnassessedMeaningCounts, Field(description="Unassessed meanings grouped by the reason for the gap.")
+    ]
+    review_preview: Annotated[
+        tuple[ConciseChange, ...], Field(description="Bounded sample from the default review queue.")
+    ]
 
 
-class ReviewQueuePage(ComparisonModel):
+class ReviewQueuePage(_ComparisonModel):
     """One deterministic, pageable selection of changes for human review."""
 
-    report_type: Literal["review_queue"] = "review_queue"
-    schema_version: Literal[5]
-    generator_version: str
-    from_version: int
-    to_version: int
-    scope: ComparisonScope
-    source_sha256: SourceHashes
-    total: int
-    offset: int
-    limit: int
-    returned: int
-    has_more: bool
-    low_priority_omitted_count: int
-    explicit_filter_only_count: int
-    changes: tuple[ConciseChange, ...]
+    report_type: Annotated[
+        Literal["review_queue"], Field(description="Discriminator identifying the comparison report format.")
+    ] = "review_queue"
+    schema_version: Annotated[Literal[5], Field(description="Version of the comparison report schema.")]
+    generator_version: Annotated[str, Field(description="Toolkit version used for the diff.")]
+    from_version: Annotated[int, Field(description="Starting edition number for the comparison.")]
+    to_version: Annotated[int, Field(description="Target edition number for the comparison.")]
+    scope: Annotated[
+        ComparisonScope,
+        Field(description="Selection of entity or enumeration records included in the comparison."),
+    ]
+    source_sha256: Annotated[SourceHashes, Field(description="Digests of the XML inputs to this comparison.")]
+    total: Annotated[
+        int, Field(description="Number of changes matching the selection before limiting the result.")
+    ]
+    offset: Annotated[int, Field(description="Number of matching records skipped before this page.")]
+    limit: Annotated[int, Field(description="Maximum number of changes requested on this page.")]
+    returned: Annotated[int, Field(description="Number of changes included on this page.")]
+    has_more: Annotated[bool, Field(description="Whether another page of selected changes is available.")]
+    low_priority_omitted_count: Annotated[
+        int, Field(description="Low-priority changes excluded from the default queue.")
+    ]
+    explicit_filter_only_count: Annotated[
+        int, Field(description="Changes requiring explicit selection due to lack of priority.")
+    ]
+    changes: Annotated[tuple[ConciseChange, ...], Field(description="Change records included in this view.")]
 
 
 def _display_label(record: ValueRecord | None) -> str | None:
@@ -582,8 +846,7 @@ def _rank_review_changes(
         value = record.value if record.value is not None else record.value_min
         return tuple(number for number in (record.table_uid, value, record.value_max) if number is not None)
 
-    return sorted(
-        rows,
+    rows.sort(
         key=lambda change: (
             rank_group(change),
             priority_rank[change.review_priority],
@@ -594,6 +857,7 @@ def _rank_review_changes(
             change.identifier,
         ),
     )
+    return rows
 
 
 def _omitted_low_priority_count(changes: Sequence[EditionChange]) -> int:
@@ -612,7 +876,7 @@ def _has_identifier_resolution_risk(change: EditionChange) -> bool:
     return change.assessment.identifier_resolution in {"breaking", "potentially_breaking"}
 
 
-def _concise_change(change: EditionChange) -> ConciseChange:
+def _concise_change(change: EditionChange, *, include_records: bool = True) -> ConciseChange:
     record = change.after or change.before
     if change.action in {"added", "removed"}:
         return ConciseChange(
@@ -634,12 +898,11 @@ def _concise_change(change: EditionChange) -> ConciseChange:
             path=record.path if record is not None else (),
             table_uid=record.table_uid if record is not None else None,
             value=record.value if record is not None else None,
-            record_before=_concise_record(change.before),
-            record_after=_concise_record(change.after),
+            record_before=_concise_record(change.before) if include_records else None,
+            record_after=_concise_record(change.after) if include_records else None,
             fields=(),
         )
-    fields = list(change.changed_fields)
-    fields = [name for name in fields if name != "attributes"]
+    fields = [name for name in change.changed_fields if name != "attributes"]
     if not change.changed_fields and record is not None:
         fields.extend(
             name
@@ -745,26 +1008,55 @@ def _concise_record(record: ValueRecord | None) -> ConciseRecord | None:
     )
 
 
-class HistoryPoint(ComparisonModel):
-    version: int
-    present: bool
-    match_status: ResolutionStatus | EnumerationValueStatus | None = None
-    description: str | None = None
-    qualified_description: str | None = None
-    matched_path: tuple[int, ...] = ()
-    stable_id: str | None = None
-    name: str | None = None
-    applicability: str | None = None
-    size: int | None = None
-    attributes: tuple[tuple[str, str], ...] = ()
-    candidates: tuple[EditionValue, ...] = ()
-    table_candidates: tuple[EnumerationTableInfo, ...] = ()
+class HistoryPoint(_ComparisonModel):
+    """Outcome of a single lookup in one edition of a value history."""
+
+    version: Annotated[int, Field(description="Bundled edition number.")]
+    present: Annotated[bool, Field(description="Whether the target was found in this edition.")]
+    match_status: Annotated[
+        ResolutionStatus | EnumerationValueStatus | None,
+        Field(description="Resolution outcome for the target in this edition, where applicable."),
+    ] = None
+    description: Annotated[
+        str | None, Field(description="Label supplied by the source record, when available.")
+    ] = None
+    qualified_description: Annotated[
+        str | None, Field(description="Catalog labels joined in hierarchy order.")
+    ] = None
+    matched_path: Annotated[
+        tuple[int, ...], Field(description="Entity codes along the portion of the hierarchy that resolved.")
+    ] = ()
+    stable_id: Annotated[
+        str | None,
+        Field(description="Source identity used to track the record across editions, if available."),
+    ] = None
+    name: Annotated[str | None, Field(description="Enumeration table name as declared in the source.")] = None
+    applicability: Annotated[
+        str | None, Field(description="Source expression restricting where the table applies.")
+    ] = None
+    size: Annotated[int | None, Field(description="Declared table width in bits.")] = None
+    attributes: Annotated[
+        Attributes,
+        Field(description="Name and value pairs preserved from the XML attributes."),
+    ] = ()
+    candidates: Annotated[
+        tuple[EditionValue, ...],
+        Field(description="Possible value matches when the lookup cannot select a unique row."),
+    ] = ()
+    table_candidates: Annotated[
+        tuple[EnumerationTableInfo, ...],
+        Field(description="Table definitions considered for an ambiguous lookup."),
+    ] = ()
 
 
-class ValueHistory(ComparisonModel):
-    kind: Literal["entity", "enumeration"]
-    target: str
-    points: tuple[HistoryPoint, ...]
+class ValueHistory(_ComparisonModel):
+    """Results of repeating the same lookup across selected editions."""
+
+    kind: Annotated[
+        Literal["entity", "enumeration"], Field(description="Kind of lookup repeated across editions.")
+    ]
+    target: Annotated[str, Field(description="Identifier whose history was requested.")]
+    points: Annotated[tuple[HistoryPoint, ...], Field(description="Lookup outcomes in edition order.")]
 
 
 def _as_value_record(value: EditionValue) -> ValueRecord:
@@ -854,12 +1146,40 @@ def _optional_source_bool(value: str | None) -> bool | None:
     return None
 
 
-def _uuid_counts(records: Sequence[ValueRecord]) -> Counter[tuple[RecordScope, str]]:
-    counts: Counter[tuple[RecordScope, str]] = Counter()
-    for record in records:
-        if record.stable_id is not None:
-            counts[(record.scope, record.stable_id.casefold())] += 1
-    return counts
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _ScopedUUID:
+    scope: RecordScope
+    uuid: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _IdentityCounts:
+    uuids: Counter[_ScopedUUID]
+    codes: Counter[str]
+
+    @classmethod
+    def from_records(cls, records: Iterable[ValueRecord]) -> Self:
+        uuids: Counter[_ScopedUUID] = Counter()
+        codes: Counter[str] = Counter()
+        for record in records:
+            if record.stable_id is not None:
+                uuids[_ScopedUUID(scope=record.scope, uuid=record.stable_id.casefold())] += 1
+            codes[_fallback_identity(record)] += 1
+        return cls(uuids=uuids, codes=codes)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _RecordPair:
+    before: ValueRecord
+    after: ValueRecord
+    basis: Literal["uuid", "code"]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _MatchedRecords:
+    pairs: list[_RecordPair]
+    removed: list[ValueRecord]
+    added: list[ValueRecord]
 
 
 def _changed_fields(before: ValueRecord, after: ValueRecord) -> tuple[str, ...]:
@@ -891,31 +1211,30 @@ def _changed_fields(before: ValueRecord, after: ValueRecord) -> tuple[str, ...]:
 
 
 def _match_records(
-    before: Sequence[ValueRecord], after: Sequence[ValueRecord]
-) -> tuple[list[tuple[ValueRecord, ValueRecord, IdentityMatch]], list[ValueRecord], list[ValueRecord]]:
+    before: Sequence[ValueRecord],
+    after: Sequence[ValueRecord],
+    *,
+    old_counts: _IdentityCounts,
+    new_counts: _IdentityCounts,
+) -> _MatchedRecords:
     """Match unique UUIDs first, then stable code paths for remaining records."""
-    before_ids = _uuid_counts(before)
-    after_ids = _uuid_counts(after)
-    before_codes = Counter(_fallback_identity(record) for record in before)
-    after_codes = Counter(_fallback_identity(record) for record in after)
-    after_by_uuid = {
-        (record.scope, record.stable_id.casefold()): index
-        for index, record in enumerate(after)
-        if record.stable_id is not None
-        and after_ids[(record.scope, record.stable_id.casefold())] == 1
-        and before_ids[(record.scope, record.stable_id.casefold())] == 1
-    }
+    after_by_uuid: dict[_ScopedUUID, int] = {}
+    for index, record in enumerate(after):
+        if record.stable_id is not None:
+            key = _ScopedUUID(scope=record.scope, uuid=record.stable_id.casefold())
+            if new_counts.uuids[key] == 1 and old_counts.uuids[key] == 1:
+                after_by_uuid[key] = index
     used_before: set[int] = set()
     used_after: set[int] = set()
-    pairs: list[tuple[ValueRecord, ValueRecord, IdentityMatch]] = []
+    pairs: list[_RecordPair] = []
     for old_index, old in enumerate(before):
         stable_id = old.stable_id
         if stable_id is None:
             continue
-        stable_key = (old.scope, stable_id.casefold())
-        if before_ids[stable_key] == 1 and stable_key in after_by_uuid:
+        stable_key = _ScopedUUID(scope=old.scope, uuid=stable_id.casefold())
+        if stable_key in after_by_uuid:
             new_index = after_by_uuid[stable_key]
-            pairs.append((old, after[new_index], "uuid"))
+            pairs.append(_RecordPair(before=old, after=after[new_index], basis="uuid"))
             used_before.add(old_index)
             used_after.add(new_index)
 
@@ -928,34 +1247,32 @@ def _match_records(
             continue
         fallback = _fallback_identity(old)
         candidates = after_by_fallback.get(fallback, [])
-        if before_codes[fallback] == 1 and after_codes[fallback] == 1 and len(candidates) == 1:
+        if old_counts.codes[fallback] == 1 and new_counts.codes[fallback] == 1 and len(candidates) == 1:
             new_index = candidates[0]
-            pairs.append((old, after[new_index], "code"))
+            pairs.append(_RecordPair(before=old, after=after[new_index], basis="code"))
             used_before.add(old_index)
             used_after.add(new_index)
 
     removed = [record for index, record in enumerate(before) if index not in used_before]
     added = [record for index, record in enumerate(after) if index not in used_after]
-    return pairs, removed, added
+    return _MatchedRecords(pairs=pairs, removed=removed, added=added)
 
 
 def _record_changes(before: Sequence[ValueRecord], after: Sequence[ValueRecord]) -> list[EditionChange]:
-    pairs, removed, added = _match_records(before, after)
+    old_counts = _IdentityCounts.from_records(before)
+    new_counts = _IdentityCounts.from_records(after)
+    matches = _match_records(before, after, old_counts=old_counts, new_counts=new_counts)
     changes: list[EditionChange] = []
-    before_uuid_counts = _uuid_counts(before)
-    after_uuid_counts = _uuid_counts(after)
-    before_code_counts = Counter(_fallback_identity(record) for record in before)
-    after_code_counts = Counter(_fallback_identity(record) for record in after)
 
     def unmatched_identity(row: ValueRecord) -> IdentityMatch:
         stable_id = row.stable_id
         if stable_id is not None and (
-            before_uuid_counts[(row.scope, stable_id.casefold())] > 1
-            or after_uuid_counts[(row.scope, stable_id.casefold())] > 1
+            old_counts.uuids[_ScopedUUID(scope=row.scope, uuid=stable_id.casefold())] > 1
+            or new_counts.uuids[_ScopedUUID(scope=row.scope, uuid=stable_id.casefold())] > 1
         ):
             return "ambiguous_uuid"
         fallback = _fallback_identity(row)
-        if before_code_counts[fallback] > 1 or after_code_counts[fallback] > 1:
+        if old_counts.codes[fallback] > 1 or new_counts.codes[fallback] > 1:
             return "ambiguous_code"
         return "unmatched"
 
@@ -963,16 +1280,16 @@ def _record_changes(before: Sequence[ValueRecord], after: Sequence[ValueRecord])
         diagnostics: set[IdentityDiagnosticCode] = set()
         stable_id = row.stable_id
         if stable_id is not None and (
-            before_uuid_counts[(row.scope, stable_id.casefold())] > 1
-            or after_uuid_counts[(row.scope, stable_id.casefold())] > 1
+            old_counts.uuids[_ScopedUUID(scope=row.scope, uuid=stable_id.casefold())] > 1
+            or new_counts.uuids[_ScopedUUID(scope=row.scope, uuid=stable_id.casefold())] > 1
         ):
             diagnostics.add("duplicate_uuid")
         fallback = _fallback_identity(row)
-        if before_code_counts[fallback] > 1 or after_code_counts[fallback] > 1:
+        if old_counts.codes[fallback] > 1 or new_counts.codes[fallback] > 1:
             diagnostics.add("duplicate_code")
         return tuple(sorted(diagnostics))
 
-    for old in removed:
+    for old in matches.removed:
         changes.append(
             EditionChange(
                 action="removed",
@@ -984,7 +1301,7 @@ def _record_changes(before: Sequence[ValueRecord], after: Sequence[ValueRecord])
                 before=old,
             )
         )
-    for new in added:
+    for new in matches.added:
         changes.append(
             EditionChange(
                 action="added",
@@ -996,7 +1313,9 @@ def _record_changes(before: Sequence[ValueRecord], after: Sequence[ValueRecord])
                 after=new,
             )
         )
-    for old, new, match_basis in pairs:
+    for pair in matches.pairs:
+        old = pair.before
+        new = pair.after
         fields = _changed_fields(old, new)
         if not fields:
             continue
@@ -1016,7 +1335,7 @@ def _record_changes(before: Sequence[ValueRecord], after: Sequence[ValueRecord])
         )
         identity_diagnostics: set[IdentityDiagnosticCode] = set()
         if (
-            match_basis == "code"
+            pair.basis == "code"
             and old.stable_id is not None
             and new.stable_id is not None
             and old.stable_id.casefold() != new.stable_id.casefold()
@@ -1030,7 +1349,7 @@ def _record_changes(before: Sequence[ValueRecord], after: Sequence[ValueRecord])
                 scope=old.scope,
                 identifier=new.identifier,
                 stable_id=new.stable_id or old.stable_id,
-                identity_match=match_basis,
+                identity_match=pair.basis,
                 identity_diagnostics=tuple(sorted(identity_diagnostics)),
                 changed_fields=fields,
                 before=old,
@@ -1039,10 +1358,15 @@ def _record_changes(before: Sequence[ValueRecord], after: Sequence[ValueRecord])
         )
     classified = [_classify_change(change) for change in changes]
     classified = _attach_derived_causes(classified)
-    return sorted(
-        classified,
-        key=lambda row: (row.scope, row.identifier, row.action),
-    )
+    classified.sort(key=lambda row: (row.scope, row.identifier, row.action))
+    return classified
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _CauseKey:
+    scope: RecordScope
+    identifier: str
+    stable_id: str | None
 
 
 def _attach_derived_causes(changes: Sequence[EditionChange]) -> list[EditionChange]:
@@ -1069,9 +1393,7 @@ def _attach_derived_causes(changes: Sequence[EditionChange]) -> list[EditionChan
             if old != new
         ]
         causes = {
-            (parent.scope, parent.identifier, parent.stable_id): ChangeReference(
-                scope=parent.scope, identifier=parent.identifier, stable_id=parent.stable_id
-            )
+            _CauseKey(scope=parent.scope, identifier=parent.identifier, stable_id=parent.stable_id)
             for parent in parent_changes
             if parent.before is not None
             and any(
@@ -1079,10 +1401,15 @@ def _attach_derived_causes(changes: Sequence[EditionChange]) -> list[EditionChan
                 for index in changed_indexes
             )
         }
-        ordered_causes = tuple(causes[key] for key in sorted(causes))
+        if not causes:
+            result.append(change)
+            continue
+        ordered_causes = tuple(
+            ChangeReference(scope=cause.scope, identifier=cause.identifier, stable_id=cause.stable_id)
+            for cause in sorted(causes, key=lambda item: (item.scope, item.identifier, item.stable_id or ""))
+        )
         recommendations = set(change.recommendation_codes)
-        if ordered_causes:
-            recommendations.add("inspect_ancestor_change")
+        recommendations.add("inspect_ancestor_change")
         result.append(
             change.model_copy(
                 update={
@@ -1333,19 +1660,18 @@ def _load_standard(source: StandardSource, version: int) -> EntityTypeStandard:
 
 
 def _select_versions(source: StandardSource, versions: Iterable[int] | None) -> tuple[int, ...]:
-    selected = source.versions if versions is None else tuple(versions)
+    available = source.versions
+    selected = available if versions is None else tuple(versions)
     if not selected:
         raise ValueError("At least one version is required")
     if any(type(version) is not int for version in selected):
         raise ValueError("Versions must be integers")
     if len(set(selected)) != len(selected):
         raise ValueError("Versions must not contain duplicates")
-    unavailable = tuple(
-        version for version in selected if type(version) is not int or version not in source.versions
-    )
+    unavailable = tuple(version for version in selected if version not in available)
     if unavailable:
-        raise ValueError(f"Unavailable versions {unavailable}; available versions: {source.versions}")
-    return tuple(selected)
+        raise ValueError(f"Unavailable versions {unavailable}; available versions: {available}")
+    return selected
 
 
 def compare_editions(
@@ -1359,7 +1685,7 @@ def compare_editions(
     limit: int | None = 500,
 ) -> EditionDiff:
     """Compare effective entity values and enumeration values between two editions."""
-    if scope not in {"all", "entities", "enumerations"}:
+    if scope not in get_args(ComparisonScope):
         raise ValueError(f"Unsupported comparison scope: {scope!r}")
     if entity_prefix is not None and (
         not 3 <= len(entity_prefix) <= 7
@@ -1380,20 +1706,18 @@ def compare_editions(
     new_standard = _load_standard(source, to_version)
     if old_standard.source_sha256 is None or new_standard.source_sha256 is None:
         raise ValueError("Parsed source XML is missing its SHA-256 digest")
-    all_before = tuple(_inspection_records(old_standard))
-    all_after = tuple(_inspection_records(new_standard))
-    before = [
-        row
-        for row in all_before
-        if (scope in {"all", "entities"} and row.scope == "entity")
-        or (scope in {"all", "enumerations"} and row.scope.startswith("enumeration"))
-    ]
-    after = [
-        row
-        for row in all_after
-        if (scope in {"all", "entities"} and row.scope == "entity")
-        or (scope in {"all", "enumerations"} and row.scope.startswith("enumeration"))
-    ]
+
+    def in_scope(standard: EntityTypeStandard) -> list[ValueRecord]:
+        return [
+            row
+            for row in _inspection_records(standard)
+            if scope == "all"
+            or (scope == "entities" and row.scope == "entity")
+            or (scope == "enumerations" and row.scope != "entity")
+        ]
+
+    before = in_scope(old_standard)
+    after = in_scope(new_standard)
     changes = _record_changes(before, after)
     if entity_prefix is not None:
         changes = [
@@ -1430,7 +1754,7 @@ def compare_editions(
         changes=tuple(selected),
         total=total,
         truncated=total > len(selected),
-        counts=ChangeCounts(**dict(Counter(change.action for change in changes))),
+        counts=ChangeCounts(**Counter(change.action for change in changes)),
     )
 
 
@@ -1529,7 +1853,7 @@ def enumeration_history(
     return ValueHistory(kind="enumeration", target=target, points=tuple(points))
 
 
-def _entity_prefix_matches(record: ValueRecord, prefix: tuple[int, ...]) -> bool:
+def _entity_prefix_matches(record: ValueRecord, prefix: Sequence[int]) -> bool:
     path = record.path
     common = min(len(path), len(prefix))
     if not all(

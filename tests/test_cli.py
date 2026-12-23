@@ -4,6 +4,7 @@ from io import StringIO
 
 import pytest
 
+import siso_ref010.cli._app as cli
 from siso_ref010 import SisoRef010API
 from siso_ref010.cli import main, render_diff_summary
 from siso_ref010.sources import BUNDLED_STANDARD_SOURCE
@@ -239,8 +240,6 @@ def test_dump_writes_original_xml_bytes(
 def test_dump_all_uses_versioned_filenames_and_prevents_partial_overwrite(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: pathlib.Path
 ) -> None:
-    import siso_ref010.cli.app as cli
-
     class MemorySource:
         @property
         def versions(self) -> tuple[int, ...]:
@@ -302,8 +301,6 @@ def test_inspect_text_commands_cover_each_result_shape(capsys: pytest.CaptureFix
 def test_history_and_comparison_text_renderers(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import siso_ref010.cli.app as cli
-
     assert main(["history", "--entity", "1.3.153.6.4.2.0", "--versions", "36", "37"]) == 0
     history_output = capsys.readouterr().out
     assert "entity history:" in history_output
@@ -456,8 +453,6 @@ def test_inspect_and_dump_runtime_validation_errors(
     assert error.value.code == 2
     assert "dump --all requires --output-dir" in capsys.readouterr().err
 
-    import siso_ref010.cli.app as cli
-
     monkeypatch.setattr(cli.sys, "stdout", StringIO())
     with pytest.raises(SystemExit) as error:
         main(["dump", "35"])
@@ -493,8 +488,6 @@ def test_cli_rejects_incompatible_commands_and_filters_as_structured_errors(
 def test_cli_summary_and_concise_output_explain_removed_and_recoded_values(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import siso_ref010.cli.app as cli
-
     class MemorySource:
         def __init__(self, versions: dict[int, str]) -> None:
             self.data = versions

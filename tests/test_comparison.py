@@ -1,13 +1,14 @@
 import json
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from hashlib import sha256
 
 import pytest
 
-from siso_ref010 import SisoRef010API
+from siso_ref010 import SisoRef010API, SisoRef010ValueError
 from siso_ref010.cli import main
-from siso_ref010.cli.text import print_history_text
+from siso_ref010.cli._text import print_history_text
 from siso_ref010.comparison import (
     ChangeAssessment,
     ChangeCounts,
@@ -816,8 +817,13 @@ def test_bundled_adjacent_snapshots_and_direct_v35_v37_target_reconcile() -> Non
     assert all(change.caused_by for change in derived)
     assert all(cause.identifier in direct_entity_changes for change in derived for cause in change.caused_by)
 
-    def identity(record: ValueRecord) -> tuple[str, str]:
-        return (record.scope, record.stable_id or record.identifier)
+    @dataclass(frozen=True, slots=True, kw_only=True)
+    class Identity:
+        scope: str
+        identifier: str
+
+    def identity(record: ValueRecord) -> Identity:
+        return Identity(scope=record.scope, identifier=record.stable_id or record.identifier)
 
     middle_from_first = {identity(change.after): change.after for change in first.changes if change.after}
     middle_from_second = {
@@ -846,39 +852,40 @@ def test_all_bundled_edition_ranges_reconcile_by_adjacent_composition() -> None:
     def signature(records: tuple[ValueRecord, ...]) -> Counter[str]:
         return Counter(fingerprint(record) for record in records)
 
-    def apply_changes(
-        state: Counter[str], changes: tuple[tuple[str | None, str | None], ...]
-    ) -> Counter[str]:
+    @dataclass(frozen=True, slots=True, kw_only=True)
+    class FingerprintChange:
+        before: str | None
+        after: str | None
+
+    def apply_changes(state: Counter[str], changes: Iterable[FingerprintChange]) -> Counter[str]:
         result = state.copy()
-        for before, after in changes:
-            if before is not None:
-                before_key = before
+        for change in changes:
+            if change.before is not None:
+                before_key = change.before
                 assert result[before_key] > 0
                 result.subtract((before_key,))
                 if result[before_key] == 0:
                     del result[before_key]
-            if after is not None:
-                result.update((after,))
+            if change.after is not None:
+                result.update((change.after,))
         return result
 
     signatures_by_version: dict[int, Counter[str]] = {}
-    adjacent: dict[tuple[int, int], tuple[tuple[str | None, str | None], ...]] = {}
-    previous_version: int | None = None
+    changes_by_target: dict[int, list[FingerprintChange]] = {}
     previous_records: tuple[ValueRecord, ...] | None = None
     for version in versions:
         records = tuple(_inspection_records(_load_standard(BUNDLED_STANDARD_SOURCE, version)))
         signatures_by_version[version] = signature(records)
         assert _record_changes(records, records) == []
-        if previous_version is not None and previous_records is not None:
+        if previous_records is not None:
             adjacent_changes = _record_changes(previous_records, records)
-            adjacent[(previous_version, version)] = tuple(
-                (
-                    fingerprint(change.before) if change.before is not None else None,
-                    fingerprint(change.after) if change.after is not None else None,
+            changes_by_target[version] = [
+                FingerprintChange(
+                    before=fingerprint(change.before) if change.before is not None else None,
+                    after=fingerprint(change.after) if change.after is not None else None,
                 )
                 for change in adjacent_changes
-            )
-        previous_version = version
+            ]
         previous_records = records
     del previous_records, records
 
@@ -886,8 +893,7 @@ def test_all_bundled_edition_ranges_reconcile_by_adjacent_composition() -> None:
         composed_state = signatures_by_version[from_version]
         for to_index in range(start_index + 1, len(versions)):
             to_version = versions[to_index]
-            previous_version = versions[to_index - 1]
-            composed_state = apply_changes(composed_state, adjacent[(previous_version, to_version)])
+            composed_state = apply_changes(composed_state, changes_by_target[to_version])
             target_signature = signatures_by_version[to_version]
             assert composed_state == target_signature
 
@@ -904,6 +910,29 @@ def test_summary_and_review_queue_require_complete_diff(comparison_source: Memor
         complete.review_queue(limit=True)
     with pytest.raises(ValueError, match="offset must be a nonnegative integer"):
         complete.review_queue(offset=True)
+
+
+@pytest.mark.parametrize(
+    "name",
+    (
+        "priority",
+        "compatibility",
+        "scope",
+        "action",
+        "category",
+        "identifier_resolution",
+        "semantic_meaning",
+        "application_migration",
+    ),
+)
+def test_review_queue_rejects_unknown_filters(comparison_source: MemorySource, name: str) -> None:
+    diff = SisoRef010API.compare_editions(1, 2, source=comparison_source, limit=None)
+    with pytest.raises(SisoRef010ValueError) as error:
+        diff.review_queue(**{name: "typo"})  # pyright: ignore[reportArgumentType] -- untyped client
+    assert error.value.code == "invalid_review_filter"
+    assert error.value.context["field"] == name
+    assert error.value.context["value"] == "typo"
+    assert error.value.context["choices"]
 
 
 def test_comparison_and_history_reject_invalid_filters(comparison_source: MemorySource) -> None:

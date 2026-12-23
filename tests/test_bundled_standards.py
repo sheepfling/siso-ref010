@@ -6,10 +6,10 @@ from weakref import ref
 
 import pytest
 
+import siso_ref010.snapshots as snapshots
 from siso_ref010 import CountryCode, EntityTypePrefix, SisoRef010API, SisoRef010ValueError
+from siso_ref010._catalog import _BUNDLED_CATALOG_DATA_CACHE, _BUNDLED_CATALOG_DATA_CACHE_LOCK
 from siso_ref010.catalog import (
-    _BUNDLED_CATALOG_DATA_CACHE,
-    _BUNDLED_CATALOG_DATA_CACHE_LOCK,
     BUNDLED_STANDARD_VERSIONS,
     ReferenceCatalog,
 )
@@ -17,7 +17,7 @@ from siso_ref010.cli import main
 from siso_ref010.inspection import EntityResolution
 from siso_ref010.reporting import render_markdown
 from siso_ref010.snapshots import SnapshotEdition, SnapshotIndex
-from siso_ref010.sources import BUNDLED_STANDARD_SOURCE, BundledStandardSource
+from siso_ref010.sources import BundledStandardSource
 
 
 def test_bundled_projection_cache_shares_live_data_without_retaining_released_editions() -> None:
@@ -84,8 +84,6 @@ def test_cli_can_select_bundled_standard(capsys: pytest.CaptureFixture[str]) -> 
 def test_bundled_edition_metadata_comes_from_index_without_loading_xml(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import siso_ref010.snapshots as snapshots
-
     def fail_if_pack_is_verified() -> None:
         raise AssertionError("edition discovery must not open or verify the XML pack")
 
@@ -103,8 +101,6 @@ def test_bundled_edition_metadata_comes_from_index_without_loading_xml(
 def test_future_synthetic_editions_drive_discovery_defaults_and_inspection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import siso_ref010.snapshots as snapshots
-
     payloads = {
         version: (
             f'<ebv title="Synthetic edition v{version}" date="2026-01-0{version}">'
@@ -141,7 +137,8 @@ def test_future_synthetic_editions_drive_discovery_defaults_and_inspection(
     )
 
     monkeypatch.setattr(snapshots, "_index", lambda: registry)
-    monkeypatch.setattr(BUNDLED_STANDARD_SOURCE, "read_xml", lambda version: payloads[version])
+    # Restoring a bound method on the singleton would shadow later class-level overrides.
+    monkeypatch.setattr(BundledStandardSource, "read_xml", lambda self, version: payloads[version])
     with _BUNDLED_CATALOG_DATA_CACHE_LOCK:
         _BUNDLED_CATALOG_DATA_CACHE.clear()
 

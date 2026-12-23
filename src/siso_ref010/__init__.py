@@ -17,10 +17,9 @@ from .models.codes import (
 from .models.entity import EntityType, EntityTypePrefix
 
 __all__ = [
-    "__version__",
-    "CategoryCode",
     "BundledEdition",
     "BundledStandards",
+    "CategoryCode",
     "Collection",
     "CountryCode",
     "DomainCode",
@@ -37,6 +36,7 @@ __all__ = [
     "SisoRef010ValueError",
     "SpecificCode",
     "SubcategoryCode",
+    "__version__",
     "decode_key",
     "encode_entity",
 ]

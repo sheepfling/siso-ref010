@@ -3,13 +3,73 @@
 `SisoRef010API` is the main entry point. It returns frozen Pydantic models and
 does not print or exit the process.
 
-The supported top-level imports are `SisoRef010API`, `BundledEdition`,
-`BundledStandards`, `EntityType`,
-`EntityTypePrefix`, `Collection`, the field-code `NewType`s, the key conversion
-functions, and the `SisoRef010Error` exception family. They are listed in
-`siso_ref010.__all__`. Import parser, catalog, inspection, comparison, and
-reporting details from their corresponding modules; those specialized contracts
-are outside the top-level compatibility promise.
+Each public module lists its supported imports in `__all__`. Start with
+`siso_ref010` for lookups and import specialized types from the relevant
+module. A type used by several modules needs only one supported public path.
+
+| What you need to annotate | Supported import |
+| --- | --- |
+| Signed and unsigned packed keys | `from siso_ref010 import EntityKey` |
+| Pack index and edition records | `from siso_ref010.snapshots import SnapshotIndex, SnapshotEdition` |
+| Files accepted by the XML loaders | `from siso_ref010.parsing import PathInput` |
+| A source you implement | `from siso_ref010.sources import StandardSource` |
+| A query backend you implement | `from siso_ref010.query_backend import EntityQueryBackend` |
+| A returned description | `from siso_ref010.api import EntityDescription` |
+| A resolution and its status | `from siso_ref010.inspection import EntityResolution, ResolutionStatus` |
+| A comparison filter | `from siso_ref010.comparison import ComparisonScope` |
+
+Public parameter types, return types, attributes, aliases and their supported
+import paths are part of the compatibility contract. Incompatible changes to
+them are breaking changes. A public re-export remains supported even if the
+implementation lives in a private module. For example, import the CLI entry
+point with `from siso_ref010.cli import main`.
+
+Names outside `__all__` and modules prefixed with an underscore are internal
+to that import path. Ordinary dependency imports keep their conventional names.
+Use standard library and third-party types from their own public modules.
+
+Construct `EntityType` with all seven integers in wire order, by keyword
+or with a mix of both. Python raises `TypeError` for missing, extra or
+duplicate arguments. Handle `SisoRef010TypeError` for noninteger codes and
+`SisoRef010ValueError` for out-of-range codes. Use `EntityTypePrefix` for
+a partial path. Import `EntityPrefixFields` from `siso_ref010.models.entity`
+to annotate a dictionary of prefix keywords. Trailing omissions and explicit
+`None` have the same lookup depth, but only supplied keys appear in
+`model_dump(exclude_unset=True)`.
+
+## Named records and collection ownership
+
+The following results support named access, indexing and tuple unpacking.
+Use `isinstance(result, tuple)` if you need to recognize tuple subclasses.
+
+| Operation | Public type | Fields |
+| --- | --- | --- |
+| `SisoRef010API.iter_editions()` item | `siso_ref010.api.EditionAPI` | `version`, `api` |
+| `entity.as_tuple()` | `siso_ref010.models.entity.EntityFields` | Seven named DIS codes in wire order |
+| `prefix.as_tuple()` | `siso_ref010.models.entity.EntityPrefixValues` | Seven positions with omitted codes set to `None` |
+| `catalog.data.domain_rows` item | `siso_ref010.projection.DomainRow` | `kind`, `choice` |
+
+`iter_editions(versions=...)` reads the next version only when you request
+the next result. Pass a tuple of versions if you need a snapshot of a
+mutable input. Code that constructs `CatalogData` directly should supply
+`DomainRow(kind, choice)` for each domain row.
+
+Catalog indexes and inspector results are read-only snapshots. A search hit
+can share the original source model and its annotations with other results.
+Treat them as read-only, including Pydantic's field-tracking sets. The
+dictionary returned by `get_all_domains()` belongs to the caller and can
+be edited without changing the catalog.
+
+## Models and diagnostics
+
+Public Pydantic models describe their fields in `model_json_schema()`. Pass
+`mode="serialization", by_alias=True` to inspect the JSON output, including
+computed fields. A nullable field can still be required.
+
+Treat `SisoRef010Error.code` and `.context` as final. The context is a
+read-only shallow copy, so nested objects can still change. If you used
+to update the mapping or pass it to a JSON encoder, use `dict(exc.context)`
+to get a writable copy.
 
 Within the `0.1.x` release line, the supported Python names, behavior, and
 documented result attributes remain compatible. Additive changes are allowed;
@@ -61,7 +121,7 @@ discovery.
 | List valid hierarchy choices | `api.choices(collection, prefix)` |
 | Explain the source rows behind a code | `api.explain_entity(code)` |
 | Inspect edition tables, rows, and diagnostics | `api.inspector` |
-| Resolve an enumeration by name | `api.resolve_enumeration("PDU Type", 1)` |
+| Resolve an enumeration by name | `api.resolve_enumeration("DIS-PDU Type", 1)` |
 
 `describe()` requires a complete seven-field entity code. Use `resolve_entity()`
 or `explain_entity()` when you have a shorter prefix.

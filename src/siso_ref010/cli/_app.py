@@ -35,9 +35,9 @@ from ..inspection import (
 from ..models.entity import EntityTypePrefix
 from ..reporting import render_markdown, render_terminal
 from ..sources import BUNDLED_STANDARD_SOURCE
-from .arguments import build_parser
-from .output import error_type, write_json_error, write_json_result
-from .text import (
+from ._arguments import build_parser
+from ._output import error_type, write_json_error, write_json_result
+from ._text import (
     print_diff_detail_text,
     print_diff_text,
     print_entity_query_text,
@@ -65,11 +65,11 @@ def _dump_bundled(args: argparse.Namespace, *, machine: bool) -> None:
         if version is not None or output is not None or output_dir is None:
             raise ValueError("dump --all requires --output-dir and cannot use a version or --output")
         output_dir.mkdir(parents=True, exist_ok=True)
-        targets = tuple((item, output_dir / f"v{item}.xml") for item in BUNDLED_STANDARD_SOURCE.versions)
-        existing = tuple(path for _, path in targets if path.exists())
-        if existing:
-            raise FileExistsError(f"Refusing to overwrite {existing[0]}")
-        for item, path in targets:
+        targets = {item: output_dir / f"v{item}.xml" for item in BUNDLED_STANDARD_SOURCE.versions}
+        for path in targets.values():
+            if path.exists():
+                raise FileExistsError(f"Refusing to overwrite {path}")
+        for item, path in targets.items():
             _write_new_file(path, BUNDLED_STANDARD_SOURCE.read_xml(item))
         print(f"Wrote {len(targets)} editions to {output_dir}")
         return
@@ -124,12 +124,14 @@ def _filtered_diff(result: EditionDiff, args: argparse.Namespace) -> EditionDiff
     if not args.material_only:
         return result
     material = tuple(change for change in result.changes if change.assessment.is_material)
+    if len(material) == result.total and not result.truncated:
+        return result
     return result.model_copy(
         update={
             "changes": material,
             "total": len(material),
             "truncated": False,
-            "counts": ChangeCounts(**dict(Counter(change.action for change in material))),
+            "counts": ChangeCounts(**Counter(change.action for change in material)),
         }
     )
 
@@ -177,7 +179,7 @@ def _handle_compare(args: argparse.Namespace, command: str, machine: bool) -> No
         else:
             print_review_queue_text(queue)
         return
-    if args.material_only and detail != "summary" and args.limit > 0:
+    if args.material_only and detail != "summary" and 0 < args.limit < result.total:
         selected = result.changes[: args.limit]
         result = result.model_copy(update={"changes": selected, "truncated": len(selected) < result.total})
     if detail == "summary":
@@ -283,13 +285,7 @@ def _handle_api_command(command: str, args: argparse.Namespace, machine: bool, a
             f"siso-ref010 {info.version}\nData: {info.data_source}\n"
             f"Data version: {info.data_version or 'unspecified'}"
         )
-        for label, count in (
-            ("countries", info.counts.countries),
-            ("kinds", info.counts.kinds),
-            ("domains", info.counts.domains),
-            ("categories", info.counts.categories),
-            ("subcategories", info.counts.subcategories),
-        ):
+        for label, count in info.counts.model_dump().items():
             print(f"{label}: {count}")
     elif command == "describe":
         description = api.describe(cast(str, args.entity))
@@ -333,7 +329,7 @@ def _handle_api_command(command: str, args: argparse.Namespace, machine: bool, a
         else:
             print_entity_query_text(result)
     elif command == "list":
-        prefix = EntityTypePrefix.from_values(tuple(cast(list[int], args.parents)))
+        prefix = EntityTypePrefix.from_values(cast(list[int], args.parents))
         choices = api.choices(cast(str, args.collection), prefix)
         if machine:
             write_json_result(command, choices)
@@ -426,6 +422,7 @@ def _text_error_message(error: SisoRef010Error) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run the command with the supplied arguments or process arguments and return its exit code."""
     if argv is None:
         _configure_cli_output_encoding()
     arguments = list(sys.argv[1:] if argv is None else argv)

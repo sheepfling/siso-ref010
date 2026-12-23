@@ -4,7 +4,7 @@ from typing import cast
 
 import pytest
 
-import siso_ref010.cli.app as cli
+import siso_ref010.cli._app as cli
 from siso_ref010 import EntityTypePrefix, SisoRef010API
 from siso_ref010.catalog import ReferenceCatalog
 from siso_ref010.cli import main
@@ -17,8 +17,9 @@ from siso_ref010.inspection import (
     _entity_depth,
     _SourceRecordSignature,
 )
+from siso_ref010.models.standard import ChangeRequest
 from siso_ref010.parsing import EntityTypeXmlParser
-from siso_ref010.reporting import render_json, render_markdown, render_terminal
+from siso_ref010.reporting import _render_example, render_json, render_markdown, render_terminal
 
 
 def _inspector_api() -> SisoRef010API:
@@ -43,6 +44,29 @@ def _inspector_api() -> SisoRef010API:
         "</entity></cet></ebv>"
     )
     return SisoRef010API(ReferenceCatalog(standard))
+
+
+def test_entity_lookups_accept_ordered_field_sequences() -> None:
+    inspector = _inspector_api().inspector
+    fields = [1, 1, 153, 2, 4, 5, 9]
+    assert EntityTypePrefix.from_values(fields).values == tuple(fields)
+    assert inspector.entity_path(fields) == inspector.entity_path(tuple(fields))
+    assert inspector.resolve_entity(fields) == inspector.resolve_entity(tuple(fields))
+
+
+def test_search_preserves_the_source_record_and_its_annotations() -> None:
+    inspector = _inspector_api().inspector
+    rows = inspector.values()
+    assert rows is inspector.values()
+    assert inspector.values(kind="entity_type") is inspector.entity_values()
+    row = next(row for row in rows if row.uuid == "row-8" and row.table_uid == 7)
+    hit = next(hit for hit in inspector.search("row-8").hits if hit.kind == row.kind)
+    assert hit.source is row.source
+    assert hit.table_source is row.table_source
+    assert hit.table_annotations[0] is row.table_annotations[0]
+    assert hit.matched_fields
+    assert hit.model_dump(exclude={"matched_fields"}) == row.model_dump()
+    assert hit.model_fields_set is not row.model_fields_set
 
 
 def test_enumeration_table_and_row_metadata_are_inspectable() -> None:
@@ -256,8 +280,6 @@ def test_edition_report_and_diagnostics_expose_integrity_and_source_findings() -
 
 
 def test_report_renderers_handle_unavailable_sections_and_bad_example_types() -> None:
-    from siso_ref010.reporting import _render_example
-
     report = _inspector_api().inspector.report()
     empty_diagnostics = report.diagnostics.model_copy(
         update={"total": 0, "counts": {}, "severity_counts": {}, "groups": (), "findings": ()}
@@ -602,7 +624,7 @@ def test_identity_signatures_cover_each_source_semantic_field() -> None:
         footnote="a",
         attributes=(("source", "one"),),
         metadata=(("topic", "one"),),
-        change_requests=((1, 2),),
+        change_requests=(ChangeRequest(minimum=1, maximum=2),),
     )
     changed = replace(
         original,
@@ -618,7 +640,7 @@ def test_identity_signatures_cover_each_source_semantic_field() -> None:
         footnote="b",
         attributes=(("source", "two"),),
         metadata=(("topic", "two"),),
-        change_requests=((3, 4),),
+        change_requests=(ChangeRequest(minimum=3, maximum=4),),
     )
     assert set(original.differing_fields(changed)) == {
         "tag",

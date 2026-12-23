@@ -12,14 +12,10 @@ from tools.siso_ref010 import check_standards_xsd
 def test_missing_schema_fails_instead_of_reporting_success(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    editions, historical, current_namespace, current_sha256 = check_standards_xsd._load_registries()
-    historical_version = min(historical)
-    historical.pop(historical_version)
-    monkeypatch.setattr(
-        check_standards_xsd,
-        "_load_registries",
-        lambda: (editions, historical, current_namespace, current_sha256),
-    )
+    registries = check_standards_xsd._load_registries()
+    historical_version = min(registries.historical)
+    registries.historical.pop(historical_version)
+    monkeypatch.setattr(check_standards_xsd, "_load_registries", lambda: registries)
     monkeypatch.setattr(check_standards_xsd.shutil, "which", lambda _: "/usr/bin/xmllint")
 
     result = check_standards_xsd.main(["--versions", str(historical_version)])
@@ -31,8 +27,7 @@ def test_missing_schema_fails_instead_of_reporting_success(
 def test_xml_namespace_must_match_registry(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    editions, _, _, _ = check_standards_xsd._load_registries()
-    version = max(editions)
+    version = max(check_standards_xsd._load_registries().editions)
     monkeypatch.setattr(check_standards_xsd, "_namespace", lambda _: "urn:unexpected")
     monkeypatch.setattr(check_standards_xsd.shutil, "which", lambda _: "/usr/bin/xmllint")
 
@@ -47,7 +42,7 @@ def test_default_validation_requires_xml_for_every_registry_edition(
 ) -> None:
     registry_data = check_standards_xsd._load_registries()
     (tmp_path / "v37.xml").touch()
-    monkeypatch.setattr(check_standards_xsd, "STANDARDS", tmp_path)
+    monkeypatch.setattr(check_standards_xsd, "_STANDARDS", tmp_path)
     monkeypatch.setattr(check_standards_xsd, "_load_registries", lambda: registry_data)
     monkeypatch.setattr(check_standards_xsd.shutil, "which", lambda _: "/usr/bin/xmllint")
 

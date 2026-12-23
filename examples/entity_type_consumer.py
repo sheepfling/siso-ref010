@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
+from typing import Final
 
 from siso_ref010 import EntityType, SisoRef010API
 
-DEFAULT_CODE = "1.2.225.1.3.3.4"
+_DEFAULT_CODE: Final[str] = "1.2.225.1.3.3.4"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -17,7 +18,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=int,
         help="Select a bundled edition (default: newest bundled edition)",
     )
-    parser.add_argument("--entity-type", default=DEFAULT_CODE, help="Seven numeric fields separated by dots")
+    parser.add_argument("--entity-type", default=_DEFAULT_CODE, help="Seven numeric fields separated by dots")
     args = parser.parse_args(argv)
 
     try:

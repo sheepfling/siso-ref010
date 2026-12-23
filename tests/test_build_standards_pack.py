@@ -1,12 +1,17 @@
 import json
 import lzma
+import os
+import shutil
+import subprocess
+import sys
 from hashlib import sha1, sha256
 from pathlib import Path
 
 import pytest
 
 import tools.siso_ref010.build_standards_pack as pack_builder
-from tools.siso_ref010.build_standards_pack import FORMAT, build, pack_is_current
+from siso_ref010.snapshots import SnapshotIndex
+from tools.siso_ref010.build_standards_pack import build, pack_is_current
 
 
 def _write_current_pack(data_dir: Path, payload: bytes) -> None:
@@ -70,7 +75,7 @@ def _write_current_pack(data_dir: Path, payload: bytes) -> None:
     (data_dir / "index.json").write_text(
         json.dumps(
             {
-                "format": FORMAT,
+                "format": "siso-ref010-snapshot-pack-1",
                 "latest_version": 1,
                 "verified_scope": "fixture",
                 "raw_size": len(payload),
@@ -81,6 +86,28 @@ def _write_current_pack(data_dir: Path, payload: bytes) -> None:
         ),
         encoding="utf-8",
     )
+
+
+def test_pack_builder_can_import_snapshot_models_before_index_exists(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[1]
+    package = tmp_path / "src/siso_ref010"
+    shutil.copytree(root / "src/siso_ref010", package, ignore=shutil.ignore_patterns("data", "__pycache__"))
+    data = package / "data/standards"
+    data.mkdir(parents=True)
+    _write_current_pack(data, b"<ebv title='SISO-REF-010-v1' date='2026-01-01' />")
+    (data / "index.json").unlink()
+    (data / "editions.xz").unlink()
+
+    subprocess.run(
+        [sys.executable, "-m", "tools.siso_ref010.build_standards_pack"],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join((str(package.parent), str(root)))},
+        check=True,
+    )
+
+    index = SnapshotIndex.model_validate_json((data / "index.json").read_bytes())
+    assert index.latest_version == 1
+    assert pack_is_current(data)
 
 
 def test_pack_current_check_accepts_unchanged_sources(tmp_path: Path) -> None:
@@ -111,7 +138,10 @@ def test_pack_current_check_rejects_malformed_manifests_and_indexes(tmp_path: Pa
 
 def test_builder_writes_a_model_validated_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _write_current_pack(tmp_path, b"<ebv title='SISO-REF-010-v1' date='2026-01-01' />")
-    monkeypatch.setattr(pack_builder, "DATA", tmp_path)
+    monkeypatch.setattr(pack_builder, "_DATA", tmp_path)
 
-    assert build(preset=0) == (1, (tmp_path / "editions.xz").stat().st_size)
+    summary = build(preset=0)
+    assert summary == (1, (tmp_path / "editions.xz").stat().st_size)
+    assert summary.editions == 1
+    assert summary.size_bytes == (tmp_path / "editions.xz").stat().st_size
     assert pack_is_current(tmp_path)

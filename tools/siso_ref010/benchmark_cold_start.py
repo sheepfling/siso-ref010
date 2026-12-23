@@ -9,17 +9,17 @@ import platform
 import subprocess
 import sys
 import tracemalloc
-import xml.etree.ElementTree as ET
 from collections.abc import Generator
 from contextlib import contextmanager
-from hashlib import sha256
 from pathlib import Path
 from statistics import median
 from time import perf_counter
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from siso_ref010.models.standard import EntityTypeStandard
+from ._environment import checkout_environment
+
+if sys.platform != "win32":
+    import resource
 
 
 class Measurements:
@@ -50,99 +50,20 @@ class Measurements:
 def _peak_rss() -> float | None:
     if sys.platform == "win32":
         return None
-    import resource
 
     unit = 1 if sys.platform == "darwin" else 1024
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit / 2**20
 
 
-def _tree_model(root: ET.Element, digest: str, *, cache: bool) -> EntityTypeStandard:
-    """Reference tree projection for measurements only; inputs are verified bundled XML."""
-    from siso_ref010.models.standard import ChangeRequest, EntityTypeStandard
-    from siso_ref010.parsing.xml import _children, _ModelBuilder  # pyright: ignore[reportPrivateUsage]
-
-    class UncachedBuilder(_ModelBuilder):
-        def _change_request(self, minimum: str | None, maximum: str | None) -> ChangeRequest:
-            return ChangeRequest.model_validate({"minimum": minimum, "maximum": maximum})
-
-    builder = _ModelBuilder() if cache else UncachedBuilder()
-    tables = _children(root, "cet")
-    table = next((row for row in tables if row.get("name") == "Entity Types"), None)
-    if table is None:
-        table = next((row for row in tables if row.get("name") == "Comprehensive Entity Types"), None)
-    if table is None:
-        table = next((row for row in tables if _children(row, "entity")), None)
-    return EntityTypeStandard.model_validate(
-        {
-            "source": builder.source_info(root),
-            "date": root.get("date") or None,
-            "namespace": root.tag[1:].split("}", 1)[0] if root.tag.startswith("{") else None,
-            "revisions": tuple(
-                builder.source_info(row)
-                for group in _children(root, "revisions")
-                for row in _children(group, "revision")
-            ),
-            "copyright_text": "\n".join(
-                "".join(node.itertext()).strip() for node in _children(root, "copyright")
-            ),
-            "enumerations": tuple(builder.enumeration(row) for row in _children(root, "enum")),
-            "entity_table": builder.source_info(table) if table is not None else None,
-            "entity_types": (
-                tuple(builder.entity_branch(branch) for branch in _children(table, "entity"))
-                if table is not None
-                else ()
-            ),
-            "xml_parse_succeeded": True,
-            "source_sha256": digest,
-        }
-    )
-
-
 def measure_child(version: int, strategy: str, trace: bool) -> dict[str, Any]:
     """Run exactly one edition/strategy in a fresh interpreter."""
     measurements = Measurements(trace)
+    # Loading the package and Pydantic is the operation timed by this stage.
     with measurements.stage("imports"):
-        import pydantic
+        from . import _cold_start_workload  # noqa: PLC0415
 
-        from siso_ref010.api import SisoRef010API
-        from siso_ref010.catalog import ReferenceCatalog
-        from siso_ref010.parsing.xml import EntityTypeXmlParser
-        from siso_ref010.projection import build_catalog_data
-        from siso_ref010.snapshots import read_snapshot_bytes
-
-    with measurements.stage("decompression_and_verification"):
-        payload = read_snapshot_bytes(version)
-    if strategy == "stream":
-        with measurements.stage("xml_and_source_models"):
-            standard = EntityTypeXmlParser.from_bytes(payload)
-    else:
-        with measurements.stage("xml_parsing"):
-            xml_string = payload.decode("utf-8-sig")
-            root = ET.fromstring(xml_string)
-        with measurements.stage("source_model_projection"):
-            standard = _tree_model(root, sha256(payload).hexdigest(), cache=strategy == "tree-cached")
-        with measurements.stage("release_xml_tree"):
-            del root, xml_string
-    with measurements.stage("catalog_projection"):
-        catalog = ReferenceCatalog._from_data(build_catalog_data(standard))  # pyright: ignore[reportPrivateUsage]
-        api = SisoRef010API(catalog)
-    with measurements.stage("first_lookup"):
-        description = api.describe("1.2.225.7.8.7.1").description
-    with measurements.stage("query_warmup"):
-        warmup = api.warmup()
-    if trace:
-        tracemalloc.stop()
-    return {
-        "version": version,
-        "strategy": strategy,
-        "traced": trace,
-        "pydantic": pydantic.__version__,
-        "source_sha256": sha256(payload).hexdigest(),
-        "model_sha256": sha256(standard.model_dump_json().encode()).hexdigest(),
-        "first_description": description,
-        "indexed_records": warmup.indexed_records,
-        "stages": measurements.stages,
-    }
+    result = _cold_start_workload.run(version, strategy, trace, measurements.stage)
+    return {**result, "stages": measurements.stages}
 
 
 def sample(version: int, strategy: str, trace: bool) -> dict[str, Any]:
@@ -150,8 +71,9 @@ def sample(version: int, strategy: str, trace: bool) -> dict[str, Any]:
     command.extend(("--strategy", strategy))
     if trace:
         command.append("--trace")
+    env = checkout_environment(Path(__file__).resolve().parents[2])
     started = perf_counter()
-    child = subprocess.run(command, check=True, capture_output=True, text=True)
+    child = subprocess.run(command, env=env, check=True, capture_output=True, text=True)
     result: dict[str, Any] = json.loads(child.stdout)
     result["process_elapsed_ms"] = (perf_counter() - started) * 1000
     return result
@@ -176,7 +98,8 @@ def main() -> int:
         return 0
     if args.iterations < 1:
         parser.error("--iterations must be positive")
-    from siso_ref010.snapshots import available_snapshot_versions
+    # Only the parent can read the index without warming the child process.
+    from siso_ref010.snapshots import available_snapshot_versions  # noqa: PLC0415
 
     available = available_snapshot_versions()
     versions = args.versions or tuple(

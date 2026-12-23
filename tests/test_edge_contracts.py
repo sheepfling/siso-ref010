@@ -7,10 +7,12 @@ from typing import NoReturn
 import pytest
 from pydantic import ValidationError
 
+import siso_ref010.cli._app as cli
 from siso_ref010 import EntityType, EntityTypePrefix, SisoRef010API, SisoRef010TypeError, SisoRef010ValueError
+from siso_ref010._references import referenced_tables
 from siso_ref010.catalog import ReferenceCatalog
-from siso_ref010.cli.app import main
-from siso_ref010.cli.output import error_type as _error_type
+from siso_ref010.cli import main
+from siso_ref010.cli._output import error_type as _error_type
 from siso_ref010.models.entity import (
     create_entity_domain_from_number,
     create_entity_kind_from_number,
@@ -24,7 +26,6 @@ from siso_ref010.projection import (
     _child_code,
     _entry_values,
     _field_values,
-    _referenced_tables,
     _walk_entry,
 )
 
@@ -35,12 +36,14 @@ def test_pydantic_and_integer_boundary_edges() -> None:
     assert get_entity_kind_description(255) is None
     assert get_entity_domain_description(255) is None
 
-    with pytest.raises(TypeError, match="at most 7"):
+    with pytest.raises(TypeError, match="positional"):
         EntityType(*range(8))
     with pytest.raises(TypeError, match="multiple values"):
-        EntityType(1, kind=1)
-    with pytest.raises(ValidationError):
-        EntityType(kind=1)
+        EntityType(1, kind=1)  # pyright: ignore[reportCallIssue] -- deliberate duplicate
+    with pytest.raises(TypeError, match="missing"):
+        EntityType(kind=1)  # pyright: ignore[reportCallIssue] -- deliberate missing fields
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        EntityType(1, 2, 3, 4, 5, 6, 7, unknown=0)  # pyright: ignore[reportCallIssue] -- unknown field
     with pytest.raises(ValueError, match="contiguous"):
         EntityTypePrefix(kind=1, country=1)
     with pytest.raises(SisoRef010ValueError) as error:
@@ -72,7 +75,7 @@ def test_reference_model_validation_edges() -> None:
 
 
 def test_projection_parser_edges() -> None:
-    assert _field_values("X,,2-3") == (0, 2, 3)
+    assert _field_values("X,,2-3") == [0, 2, 3]
     assert _applicability_values(None, 0) == ()
     assert _applicability_values("1", 0) == (1,)
     assert _applicability_values("1", 1) == ()
@@ -83,7 +86,7 @@ def test_projection_parser_edges() -> None:
     with pytest.raises(ValueError):
         _child_code(2, 1)
     with pytest.raises(SisoRef010ValueError) as error:
-        _referenced_tables("bad", {})
+        referenced_tables("bad", {})
     assert error.value.code == "unresolved_enumeration_reference"
 
     empty = ReferenceEntry(
@@ -96,6 +99,9 @@ def test_projection_parser_edges() -> None:
     )
     assert _entry_values(empty) == ()
     assert tuple(_walk_entry(empty, (), {})) == ()
+    entry = empty.model_copy(update={"description": "choices", "value_min": 1, "value_max": 2})
+    rows = list(_walk_entry(entry, iter([1, 2, 3]), {}))
+    assert [(row.parents, row.value) for row in rows] == [((1, 2, 3), 1), ((1, 2, 3), 2)]
 
     no_domain_labels = EntityTypeXmlParser.from_string(
         '<ebv><enum uid="8" name="Platform Domain" applicability="1"><enumrow value="2"/></enum></ebv>'
@@ -123,8 +129,6 @@ def test_public_catalog_and_cli_error_edges(
         main(["--xml", str(missing), "info"])
     assert exit_code.value.code == 2
     capsys.readouterr()
-
-    import siso_ref010.cli.app as cli
 
     def interrupt(_value: str) -> NoReturn:
         raise KeyboardInterrupt

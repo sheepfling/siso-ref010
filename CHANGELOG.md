@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add named fields to edition iteration, entity and prefix tuples, and domain rows. Indexing, tuple equality and unpacking still work. Breaking change for direct typed construction of `CatalogData`. The `domain_rows` type now requires `siso_ref010.projection.DomainRow(kind, choice)`. Replace exact `type(result) is tuple` checks with `isinstance(result, tuple)`.
+- Read edition numbers lazily. Pass a tuple to `iter_editions` if later changes to a mutable version list should be ignored. Search hits now share source metadata with inspected values.
+- Reject unknown Python review filters with `invalid_review_filter` instead of silently returning an empty page. The CLI uses the same domains.
+- Breaking change for malformed `EntityType` calls. Native Python argument binding raises `TypeError` for missing or unexpected fields. Callers that handled only Pydantic `ValidationError` for these cases must also handle `TypeError`. Valid positional, keyword and mixed calls are unchanged.
+- Document public results in JSON Schema and validate model defaults.
+- Breaking change for callers that mutate exception diagnostics. Error codes and contexts are final, and the context mapping is read-only. Use `dict(exc.context)` to make a writable copy.
 - Stream completed XML tables and entity branches to reduce cold-start memory while preserving the full source model, validation, ordering, and exact XML retrieval.
 - Share immutable change-request annotations within a parse, and add reproducible cold-start benchmarks with all-edition model-parity checks.
 - Compact validated source-model field tracking and share repeated XML tag strings without sharing mutable field sets.

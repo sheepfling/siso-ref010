@@ -23,12 +23,14 @@ flowchart LR
   edition's XML bytes on demand.
 - `models/standard.py` defines immutable Pydantic models for the source XML.
 - `parsing/xml.py` converts XML into an `EntityTypeStandard` and reports source errors.
-- `_paths.py` privately normalizes file inputs for parser and catalog methods.
+  Its `PathInput` alias is shared by the file loaders and exported from `parsing`.
 - `projection.py` contains the transformations from a standard to lookup indexes.
   `build_catalog_data()` returns a frozen `CatalogData` with read-only mappings
   and typed `CatalogChild` records keyed by entity prefix.
-- `catalog.py` provides lookup operations over `CatalogData`. It holds the
-  immutable projection and two query caches; rebuilding data happens in the projection.
+- `_catalog.py` implements `ReferenceCatalog` over the immutable `CatalogData`
+  projection. `catalog.py` exports the catalog API and reads the bundled
+  versions from the index. Building the index only needs `snapshots.py`
+  and must work without those constants.
 - `models/entity.py` defines the seven-field DIS `EntityType` and its key,
   string, and byte representations.
 - `models/codes.py` defines nominal integer types so kind, country, domain, and

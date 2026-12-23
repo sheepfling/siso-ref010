@@ -30,15 +30,15 @@ def test_zip_xml_member_must_fit_decompression_limit(monkeypatch: pytest.MonkeyP
     with ZipFile(archive_bytes, "w") as archive:
         archive.writestr("edition.xml", b"<ebv />")
     payload = archive_bytes.getvalue()
-    monkeypatch.setattr(provenance, "MAX_EDITION_XML_BYTES", 7)
-    monkeypatch.setattr(provenance, "MAX_ARCHIVE_XML_BYTES", 7)
+    monkeypatch.setattr(provenance, "_MAX_EDITION_XML_BYTES", 7)
+    monkeypatch.setattr(provenance, "_MAX_ARCHIVE_XML_BYTES", 7)
 
-    xml, member = provenance._edition_payload(
+    edition = provenance._edition_payload(
         payload, "https://sourceforge.net/file.zip", sha256(b"<ebv />").hexdigest()
     )
 
-    assert xml == b"<ebv />"
-    assert member == "edition.xml"
+    assert edition.xml == b"<ebv />"
+    assert edition.archive_member == "edition.xml"
 
     oversized = BytesIO()
     with ZipFile(oversized, "w") as archive:
@@ -54,8 +54,8 @@ def test_zip_xml_members_share_an_aggregate_decompression_limit(monkeypatch: pyt
     with ZipFile(archive_bytes, "w") as archive:
         archive.writestr("first.xml", b"1234")
         archive.writestr("second.xml", b"5678")
-    monkeypatch.setattr(provenance, "MAX_EDITION_XML_BYTES", 8)
-    monkeypatch.setattr(provenance, "MAX_ARCHIVE_XML_BYTES", 7)
+    monkeypatch.setattr(provenance, "_MAX_EDITION_XML_BYTES", 8)
+    monkeypatch.setattr(provenance, "_MAX_ARCHIVE_XML_BYTES", 7)
 
     with pytest.raises(ValueError, match="aggregate uncompressed bytes"):
         provenance._edition_payload(

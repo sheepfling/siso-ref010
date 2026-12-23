@@ -199,15 +199,8 @@ def print_review_queue_text(page: ReviewQueuePage) -> None:
 
 def print_diff_detail_text(diff: EditionDiff, *, concise: bool) -> None:
     print(f"v{diff.from_version} -> v{diff.to_version}: {diff.total:,} changes ({diff.scope})")
-    concise_changes = diff.concise().changes if concise else ()
-    rows = (
-        zip(diff.changes, concise_changes, strict=True)
-        if concise
-        else ((change, None) for change in diff.changes)
-    )
-    for change, concise_change in rows:
-        if concise:
-            assert concise_change is not None
+    if concise:
+        for concise_change in diff.concise().changes:
             label = concise_change.label or concise_change.identifier
             if concise_change.action == "added" and concise_change.record_after is not None:
                 record = concise_change.record_after
@@ -226,13 +219,13 @@ def print_diff_detail_text(diff: EditionDiff, *, concise: bool) -> None:
             deltas = ", ".join(
                 f"{item.name}: {item.before!r} -> {item.after!r}" for item in concise_change.fields
             )
-            print(f"{change.review_priority}: {change.scope}: {label} [{deltas}]")
-        else:
-            before = _record_summary(change.before) if change.before else "∅"
-            after = _record_summary(change.after) if change.after else "∅"
-            print(
-                f"{change.action}: {change.scope}: {before} -> {after} [{', '.join(change.changed_fields)}]"
-            )
+            print(f"{concise_change.review_priority}: {concise_change.scope}: {label} [{deltas}]")
+        return
+
+    for change in diff.changes:
+        before = _record_summary(change.before) if change.before else "∅"
+        after = _record_summary(change.after) if change.after else "∅"
+        print(f"{change.action}: {change.scope}: {before} -> {after} [{', '.join(change.changed_fields)}]")
 
 
 def _record_summary(record: ValueRecord) -> str:

@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from codecs import BOM_UTF8
 from dataclasses import dataclass, field
 from hashlib import sha256
 from io import TextIOBase
-from typing import NamedTuple
+from os import PathLike
+from pathlib import Path
+from typing import Final, TypeAlias
 
 from pydantic import ValidationError
 
-from .._paths import PathInput, normalize_path
 from ..errors import SisoRef010ValueError
 from ..models.standard import (
     ChangeRequest,
@@ -23,12 +25,16 @@ from ..models.standard import (
     TableAnnotation,
 )
 
+__all__ = ["EntityTypeXmlParser", "ParseError", "PathInput"]
+
+PathInput: TypeAlias = str | PathLike[str]
+
 
 class ParseError(SisoRef010ValueError):
     """Malformed XML or a record that cannot be read from the standard."""
 
 
-_ENTITY_ENTRY_TAGS = frozenset(
+_ENTITY_ENTRY_TAGS: Final[frozenset[str]] = frozenset(
     {
         "category",
         "category_range",
@@ -51,7 +57,8 @@ def _children(element: ET.Element, tag: str) -> list[ET.Element]:
     return [child for child in element if _tag(child) == tag]
 
 
-class _ChangeRequestKey(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _ChangeRequestKey:
     minimum: str | None
     maximum: str | None
 
@@ -64,7 +71,7 @@ class _ModelBuilder:
         self._tags: dict[str, str] = {}
 
     def _change_request(self, minimum: str | None, maximum: str | None) -> ChangeRequest:
-        key = _ChangeRequestKey(minimum, maximum)
+        key = _ChangeRequestKey(minimum=minimum, maximum=maximum)
         cached = self._requests.get(key)
         if cached is None:
             cached = ChangeRequest.model_validate({"minimum": minimum, "maximum": maximum})
@@ -91,8 +98,8 @@ class _ModelBuilder:
         return SourceInfo.model_validate(
             {
                 "attributes": tuple(element.attrib.items()),
-                "metadata": tuple(metadata),
-                "change_requests": tuple(requests),
+                "metadata": metadata,
+                "change_requests": requests,
             }
         )
 
@@ -153,7 +160,7 @@ class _ModelBuilder:
         )
 
 
-@dataclass
+@dataclass(slots=True, kw_only=True)
 class _EntityTable:
     element: ET.Element
     branches: list[EntityBranch] = field(default_factory=list[EntityBranch])
@@ -198,7 +205,7 @@ class _StreamProjection:
                 if event == "start":
                     stack.append(element)
                     if len(stack) == 2 and _tag(element) == "cet":
-                        self.tables.append(_EntityTable(element))
+                        self.tables.append(_EntityTable(element=element))
                     continue
                 if len(stack) == 3 and _tag(stack[1]) == "cet" and _tag(element) == "entity":
                     table = self.tables[-1]
@@ -248,6 +255,7 @@ class EntityTypeXmlParser:
 
     @classmethod
     def from_string(cls, xml_string: str) -> EntityTypeStandard:
+        """Parse XML text, rejecting DTD and entity declarations with ParseError."""
         if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", xml_string, re.IGNORECASE):
             raise ParseError(
                 "DTD and entity declarations are not supported",
@@ -273,7 +281,7 @@ class EntityTypeXmlParser:
         entity_table = projection.entity_table()
         builder = projection.builder
         try:
-            standard = EntityTypeStandard.model_validate(
+            return EntityTypeStandard.model_validate(
                 {
                     "source": builder.source_info(root),
                     "date": root.get("date") or None,
@@ -292,10 +300,8 @@ class EntityTypeXmlParser:
                     else None,
                     "entity_types": (entity_table.entity_types() if entity_table is not None else ()),
                     "xml_parse_succeeded": True,
+                    "source_sha256": sha256(xml_string.encode("utf-8")).hexdigest(),
                 }
-            )
-            return standard.model_copy(
-                update={"source_sha256": sha256(xml_string.encode("utf-8")).hexdigest()}
             )
         except ValidationError as exc:
             details = tuple(
@@ -314,8 +320,8 @@ class EntityTypeXmlParser:
 
     @classmethod
     def from_file(cls, path: PathInput) -> EntityTypeStandard:
-        source = normalize_path(path)
-        return cls.from_bytes(source.read_bytes())
+        """Read UTF-8 XML from disk and retain the digest of the original bytes."""
+        return cls.from_bytes(Path(path).read_bytes())
 
     @classmethod
     def from_bytes(cls, xml_bytes: bytes | bytearray | memoryview) -> EntityTypeStandard:
@@ -326,4 +332,7 @@ class EntityTypeXmlParser:
         """
         payload = xml_bytes if isinstance(xml_bytes, bytes) else memoryview(xml_bytes).tobytes()
         standard = cls.from_string(payload.decode("utf-8-sig"))
-        return standard.model_copy(update={"source_sha256": sha256(payload).hexdigest()})
+        # UTF-8 round-trips exactly except for the signature stripped by the decoder.
+        if payload.startswith(BOM_UTF8):
+            return standard.model_copy(update={"source_sha256": sha256(payload).hexdigest()})
+        return standard
