@@ -67,11 +67,11 @@ def _dump_bundled(args: argparse.Namespace, *, machine: bool) -> None:
         if version is not None or output is not None or output_dir is None:
             raise ValueError("dump --all requires --output-dir and cannot use a version or --output")
         output_dir.mkdir(parents=True, exist_ok=True)
-        targets = tuple((item, output_dir / f"v{item}.xml") for item in BUNDLED_STANDARD_SOURCE.versions)
-        existing = tuple(path for _, path in targets if path.exists())
-        if existing:
-            raise FileExistsError(f"Refusing to overwrite {existing[0]}")
-        for item, path in targets:
+        targets = {item: output_dir / f"v{item}.xml" for item in BUNDLED_STANDARD_SOURCE.versions}
+        for path in targets.values():
+            if path.exists():
+                raise FileExistsError(f"Refusing to overwrite {path}")
+        for item, path in targets.items():
             _write_new_file(path, BUNDLED_STANDARD_SOURCE.read_xml(item))
         print(f"Wrote {len(targets)} editions to {output_dir}")
         return
@@ -126,12 +126,14 @@ def _filtered_diff(result: EditionDiff, args: argparse.Namespace) -> EditionDiff
     if not args.material_only:
         return result
     material = tuple(change for change in result.changes if change.assessment.is_material)
+    if len(material) == result.total and not result.truncated:
+        return result
     return result.model_copy(
         update={
             "changes": material,
             "total": len(material),
             "truncated": False,
-            "counts": ChangeCounts(**dict(Counter(change.action for change in material))),
+            "counts": ChangeCounts(**Counter(change.action for change in material)),
         }
     )
 
@@ -179,7 +181,7 @@ def _handle_compare(args: argparse.Namespace, command: str, machine: bool) -> No
         else:
             print_review_queue_text(queue)
         return
-    if args.material_only and detail != "summary" and args.limit > 0:
+    if args.material_only and detail != "summary" and 0 < args.limit < result.total:
         selected = result.changes[: args.limit]
         result = result.model_copy(update={"changes": selected, "truncated": len(selected) < result.total})
     if detail == "summary":
@@ -342,7 +344,7 @@ def _handle_api_command(command: str, args: argparse.Namespace, machine: bool, a
         else:
             print_entity_query_text(result)
     elif command == "list":
-        prefix = EntityTypePrefix.from_values(tuple(cast(list[int], args.parents)))
+        prefix = EntityTypePrefix.from_values(cast(list[int], args.parents))
         choices = api.choices(cast(str, args.collection), prefix)
         if machine:
             write_json_result(command, choices)

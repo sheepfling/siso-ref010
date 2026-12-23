@@ -111,8 +111,8 @@ def _package_checks(*, verify_wheel: bool, verify_sdist: bool, expected_version:
         if result:
             return result
 
-        wheels = tuple(sorted(distribution_directory.glob("siso_ref010-*.whl")))
-        sdists = tuple(sorted(distribution_directory.glob("siso_ref010-*.tar.gz")))
+        wheels = list(distribution_directory.glob("siso_ref010-*.whl"))
+        sdists = list(distribution_directory.glob("siso_ref010-*.tar.gz"))
         if len(wheels) != 1 or len(sdists) != 1:
             print(
                 f"Expected one wheel and one sdist; found {len(wheels)} wheels and {len(sdists)} sdists",

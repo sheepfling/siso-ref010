@@ -13,7 +13,7 @@ from .errors import SisoRef010Error, SisoRef010TypeError, SisoRef010ValueError
 from .inspection import EditionInspector, ResolutionStatus
 from .models._fields import NAMES
 from .models._inputs import EntityInput
-from .models.entity import EntityType, EntityTypePrefix
+from .models.entity import EntityFields, EntityType, EntityTypePrefix
 
 
 class DescriptionData(TypedDict):
@@ -31,19 +31,20 @@ class DescriptionData(TypedDict):
 
 def description_lookup(
     catalog: ReferenceCatalog, inspector: EditionInspector | None
-) -> Callable[[tuple[int, ...]], DescriptionData]:
+) -> Callable[[EntityFields], DescriptionData]:
     """Bound the working set. Never retain caller models or share result bookkeeping."""
 
     @lru_cache(maxsize=512)
-    def lookup(fields: tuple[int, ...]) -> DescriptionData:
+    def lookup(fields: EntityFields) -> DescriptionData:
+        # Only field values belong in the LRU. A caller's subclass can carry unrelated state.
         item = EntityType(*fields)
         description = catalog.get_description_of(item)
-        qualified, display = catalog.qualified_labels(item)
+        labels = catalog.qualified_labels(item)
         resolution = inspector.resolve_entity(item) if inspector is not None else None
         return DescriptionData(
             description=description,
-            qualified_description=qualified,
-            display_description=display,
+            qualified_description=labels.legacy,
+            display_description=labels.display,
             country_name=catalog.get_country_name(item.country),
             kind_name=catalog.get_kind_name(item.kind),
             domain_name=catalog.get_domain_name(item),

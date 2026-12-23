@@ -36,6 +36,36 @@ to annotate a dictionary of prefix keywords. Trailing omissions and explicit
 `None` have the same lookup depth, but only supplied keys appear in
 `model_dump(exclude_unset=True)`.
 
+## Named records and collection ownership
+
+The following results support named access, indexing and tuple unpacking.
+Use `isinstance(result, tuple)` if you need to recognize tuple subclasses.
+
+| Operation | Public type | Fields |
+| --- | --- | --- |
+| `SisoRef010API.iter_editions()` item | `siso_ref010.api.EditionAPI` | `version`, `api` |
+| `entity.as_tuple()` | `siso_ref010.models.entity.EntityFields` | Seven named DIS codes in wire order |
+| `prefix.as_tuple()` | `siso_ref010.models.entity.EntityPrefixValues` | Seven positions with omitted codes set to `None` |
+| `catalog.data.domain_rows` item | `siso_ref010.projection.DomainRow` | `kind`, `choice` |
+
+`iter_editions(versions=...)` reads the next version only when you request
+the next result. Pass a tuple of versions if you need a snapshot of a
+mutable input. Code that constructs `CatalogData` directly should supply
+`DomainRow(kind, choice)` for each domain row.
+
+For catalog searches, import `SearchPath` and `QualifiedLabels` from
+`siso_ref010.catalog`. Each value in `catalog.search_paths(query)` has
+`depth` and `labels`. For a complete entity, `catalog.qualified_labels(entity)`
+provides `legacy` and `display` text. These records also unpack in that order.
+
+Catalog indexes and inspector results are read-only snapshots. A search hit
+can share the original source model and its annotations with other results.
+Treat them as read-only, including Pydantic's field-tracking sets. The
+dictionary returned by `get_all_domains()` belongs to the caller and can
+be edited without changing the catalog.
+
+## Models and diagnostics
+
 Public Pydantic models describe their fields in `model_json_schema()`. Pass
 `mode="serialization", by_alias=True` to inspect the JSON output, including
 computed fields. A nullable field can still be required.

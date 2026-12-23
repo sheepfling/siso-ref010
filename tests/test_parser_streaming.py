@@ -56,9 +56,8 @@ def test_from_bytes_hashes_the_same_snapshot_it_parsed(
     data = bytearray(payload)
     source = memoryview(data) if use_memoryview else data
     original = EntityTypeXmlParser.from_string
-    expected = original(payload.decode()).model_copy(
-        update={"source_sha256": hashlib.sha256(payload).hexdigest()}
-    )
+    expected = original(payload.decode())
+    assert expected.source_sha256 == hashlib.sha256(payload).hexdigest()
 
     def mutate_buffer_after_decode(_cls: type[EntityTypeXmlParser], text: str) -> EntityTypeStandard:
         data[data.index(b"A")] = ord("B")

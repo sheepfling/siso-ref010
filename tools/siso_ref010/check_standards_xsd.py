@@ -10,6 +10,7 @@ import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import NamedTuple
 from xml.etree import ElementTree
 
 from pydantic import ValidationError
@@ -41,12 +42,14 @@ def _schema_namespace(path: Path) -> str | None:
     return ElementTree.parse(path).getroot().get("targetNamespace")
 
 
-def _load_registries() -> tuple[
-    dict[int, ProvenanceEntry],
-    dict[int, ValidationSchema],
-    str,
-    str,
-]:
+class _Registries(NamedTuple):
+    editions: dict[int, ProvenanceEntry]
+    historical: dict[int, ValidationSchema]
+    current_namespace: str
+    current_sha256: str
+
+
+def _load_registries() -> _Registries:
     registry = ProvenanceRegistry.model_validate_json(PROVENANCE.read_bytes())
     editions = {entry.version: entry for entry in registry.entries}
     artifacts = [artifact for artifact in registry.artifacts if artifact.file == "data/SISO-REF-010.xsd"]
@@ -87,7 +90,7 @@ def _load_registries() -> tuple[
         missing = sorted(expected_historical_versions - historical.keys())
         extra = sorted(historical.keys() - expected_historical_versions)
         raise ValueError(f"Historical XSD set mismatch; missing={missing}, extra={extra}")
-    return editions, historical, xsd_artifact.schema_namespace, xsd_artifact.sha256
+    return _Registries(editions, historical, xsd_artifact.schema_namespace, xsd_artifact.sha256)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -107,7 +110,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     try:
-        editions, historical_schemas, current_namespace, current_sha256 = _load_registries()
+        registries = _load_registries()
+        editions = registries.editions
     except (OSError, KeyError, ValueError, ValidationError) as error:
         print(f"XSD verification evidence is invalid: {error}", file=sys.stderr)
         return 2
@@ -166,15 +170,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             continue
 
-        historical = historical_schemas.get(version)
+        historical = registries.historical.get(version)
         if historical is not None:
             schema_path = Path(historical.path)
             schema_namespace = entry.schema_namespace
             schema_sha256 = historical.sha256
-        elif source_namespace == current_namespace:
+        elif source_namespace == registries.current_namespace:
             schema_path = CURRENT_SCHEMA
-            schema_namespace = current_namespace
-            schema_sha256 = current_sha256
+            schema_namespace = registries.current_namespace
+            schema_sha256 = registries.current_sha256
         else:
             not_run += 1
             print(

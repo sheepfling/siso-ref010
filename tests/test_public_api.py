@@ -206,3 +206,87 @@ def test_error_context_is_read_only_and_survives_pickling() -> None:
     for item in (error, restored):
         with pytest.raises(TypeError):
             cast(dict[str, object], item.context)["path"] = []
+
+
+def test_wire_records_preserve_tuple_interoperability() -> None:
+    from siso_ref010 import EntityType, EntityTypePrefix
+    from siso_ref010.models.entity import EntityFields, EntityPrefixValues
+
+    entity = EntityType(1, 3, 153, 6, 4, 2, 0)
+    fields: EntityFields = entity.as_tuple()
+    assert fields == (1, 3, 153, 6, 4, 2, 0)
+    assert fields.country == 153 and fields.extra == 0
+    assert EntityType(*fields) == entity
+    assert hash(fields) == hash(tuple(fields))
+    assert type(pickle.loads(pickle.dumps(fields))) is EntityFields
+    prefix: EntityPrefixValues = EntityTypePrefix(kind=1, domain=0).as_tuple()
+    assert prefix.domain == 0 and prefix.country is None
+    assert prefix == (1, 0, None, None, None, None, None)
+    assert fields._fields == prefix._fields == tuple(EntityType.model_fields)
+
+
+def test_edition_iteration_preserves_order_without_reading_ahead() -> None:
+    from siso_ref010 import SisoRef010API
+    from siso_ref010.api import EditionAPI
+
+    class Source:
+        versions = (1, 2)
+
+        def read_xml(self, version: int) -> bytes:
+            return f'<ebv title="Edition {version}"/>'.encode()
+
+    def versions() -> Iterator[int]:
+        yield 2
+        raise RuntimeError("exhausted")
+
+    editions = SisoRef010API.iter_editions(source=Source(), versions=versions())
+    first: EditionAPI = next(editions)
+    version, api = first
+    assert first.version == version == 2
+    assert first.api is api
+    assert api.inspector.title == "Edition 2"
+    with pytest.raises(RuntimeError, match="exhausted"):
+        next(editions)
+
+
+def test_domain_rows_keep_named_choices_and_legacy_mapping_keys() -> None:
+    from siso_ref010 import DomainCode, KindCode
+    from siso_ref010.catalog import ReferenceCatalog
+    from siso_ref010.parsing import EntityTypeXmlParser
+    from siso_ref010.projection import DomainRow
+
+    catalog = ReferenceCatalog(
+        EntityTypeXmlParser.from_string(
+            '<ebv><enum uid="8" name="Platform Domain" applicability="1">'
+            '<enumrow value="3" description="Surface"/></enum></ebv>'
+        )
+    )
+    row: DomainRow = catalog.data.domain_rows[0]
+    kind, choice = row
+    assert row.kind == kind == 1
+    assert row.choice is choice is catalog.get_domain_choices(kind)[0]
+    key = (KindCode(1), DomainCode(3))
+    labels = catalog.get_all_domains()
+    assert labels.pop(key) == "Surface"
+    assert catalog.data.domains[key] == "Surface"
+
+
+def test_catalog_search_preserves_named_results_and_tuple_unpacking() -> None:
+    from siso_ref010 import EntityType
+    from siso_ref010.catalog import QualifiedLabels, ReferenceCatalog, SearchPath
+    from siso_ref010.parsing import EntityTypeXmlParser
+
+    catalog = ReferenceCatalog(
+        EntityTypeXmlParser.from_string(
+            '<ebv><cet name="Entity Types"><entity kind="1" domain="3" country="153">'
+            '<category value="6" description="Example"/></entity></cet></ebv>'
+        )
+    )
+    entity = EntityType(1, 3, 153, 6, 0, 0, 0)
+    labels: QualifiedLabels = catalog.qualified_labels(entity)
+    assert labels.legacy == catalog.get_description_of(entity, fully_qualified=True)
+    assert "Unspecified" in labels.display
+    assert labels == (labels.legacy, labels.display)
+    path: SearchPath = catalog.search_paths("Example")[entity.to_key(signed=False)]
+    assert path == (4, ("Example",))
+    assert path.depth == 4 and path.labels == ("Example",)

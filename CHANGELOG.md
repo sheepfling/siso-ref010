@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add named fields to edition iteration, entity and prefix tuples, and domain rows. Indexing, tuple equality and unpacking still work. Breaking change for direct typed construction of `CatalogData`. The `domain_rows` type now requires `siso_ref010.projection.DomainRow(kind, choice)`. Replace exact `type(result) is tuple` checks with `isinstance(result, tuple)`.
+- Read edition numbers lazily. Pass a tuple to `iter_editions` if later changes to a mutable version list should be ignored. Search hits now share source metadata with inspected values.
+- Expose named `SearchPath` and `QualifiedLabels` results from the catalog.
 - Reject unknown Python review filters with `invalid_review_filter` instead of silently returning an empty page. The CLI uses the same domains.
 - Breaking change for malformed `EntityType` calls. Native Python argument binding raises `TypeError` for missing or unexpected fields. Callers that handled only Pydantic `ValidationError` for these cases must also handle `TypeError`. Valid positional, keyword and mixed calls are unchanged.
 - Document public results in JSON Schema and validate model defaults.

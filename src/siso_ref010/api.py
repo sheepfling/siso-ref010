@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable, Iterator
 from datetime import date as Date
 from enum import StrEnum
 from itertools import islice
-from typing import Annotated, ClassVar, Final, Literal, cast, overload
+from typing import Annotated, ClassVar, Final, Literal, NamedTuple, cast, overload
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
@@ -34,7 +34,7 @@ from .inspection import (
 from .models._fields import LIMITS, NAMES
 from .models._inputs import EntityInput, complete_entity, entity_fields, is_field_sequence, typed_entity
 from .models.codes import EntityFieldCode, KindCode
-from .models.entity import EntityType, EntityTypePrefix
+from .models.entity import EntityFields, EntityType, EntityTypePrefix
 from .parsing import PathInput
 from .query_backend import (
     EntityQueryBackend,
@@ -53,6 +53,7 @@ __all__ = [
     "Choice",
     "Choices",
     "Collection",
+    "EditionAPI",
     "EntityDescription",
     "EntityEncoding",
     "EntityExplanation",
@@ -428,6 +429,13 @@ class BundledEdition(_ResultModel):
     source_byte_length: Annotated[int, Field(description="Length of the original XML in bytes.")]
 
 
+class EditionAPI(NamedTuple):
+    """One requested edition and its loaded API, in iteration order."""
+
+    version: int
+    api: SisoRef010API
+
+
 class SisoRef010API:
     """High-level typed API. Construct with no argument for the bundled snapshot.
 
@@ -456,7 +464,7 @@ class SisoRef010API:
         self._edition_number = default_version
         self._inspector: EditionInspector | None = None
         self._description_source = self._catalog.data
-        self._lookup: Callable[[tuple[int, ...]], DescriptionData] | None = None
+        self._lookup: Callable[[EntityFields], DescriptionData] | None = None
         self._query_backend = query_backend if query_backend is not None else MappingEntityQueryBackend()
 
     @classmethod
@@ -537,12 +545,12 @@ class SisoRef010API:
         cls,
         source: StandardSource | None = None,
         versions: Iterable[int] | None = None,
-    ) -> Iterator[tuple[int, SisoRef010API]]:
-        """Yield APIs by version for the same query across multiple editions."""
+    ) -> Iterator[EditionAPI]:
+        """Load each edition on demand, in the order supplied by the caller."""
         selected_source = source if source is not None else BUNDLED_STANDARD_SOURCE
-        selected_versions = selected_source.versions if versions is None else tuple(versions)
+        selected_versions = selected_source.versions if versions is None else versions
         for version in selected_versions:
-            yield version, cls.from_source(selected_source, version)
+            yield EditionAPI(version, cls.from_source(selected_source, version))
 
     @classmethod
     def entity_history(
@@ -652,7 +660,7 @@ class SisoRef010API:
         extra: int,
     ) -> EntityDescription:
         """Describe all seven named DIS fields. For a partial code use resolve_fields()."""
-        return self.describe((kind, domain, country, category, subcategory, specific, extra))
+        return self.describe(EntityType(kind, domain, country, category, subcategory, specific, extra))
 
     def resolve_fields(
         self,
@@ -863,11 +871,11 @@ class SisoRef010API:
         hits = tuple(
             SearchHit(
                 entity=EntityType.from_key(key),
-                source_depth=depth,
-                description=descriptions[0] if len(descriptions) == 1 else None,
-                candidate_descriptions=descriptions if len(descriptions) > 1 else (),
+                source_depth=match.depth,
+                description=match.labels[0] if len(match.labels) == 1 else None,
+                candidate_descriptions=match.labels if len(match.labels) > 1 else (),
             )
-            for key, (depth, descriptions) in selected
+            for key, match in selected
         )
         return SearchResults(query=query, total=len(matches), hits=hits, limit=limit)
 
@@ -900,9 +908,20 @@ class SisoRef010API:
                     "Use either kind or entity_kind, not both.", code="duplicate_kind_filter"
                 )
             entity_kind = kind
-        filters = (entity_kind, domain, country, category, subcategory, specific, extra)
+        request = EntityQueryRequest(
+            entity_kind=entity_kind,
+            domain=domain,
+            country=country,
+            category=category,
+            subcategory=subcategory,
+            specific=specific,
+            extra=extra,
+            text=text,
+            limit=limit,
+            offset=offset,
+        )
         names = NAMES if kind is not None else ("entity_kind", *NAMES[1:])
-        for name, value, maximum in zip(names, filters, LIMITS, strict=True):
+        for name, value, maximum in zip(names, request.fields, LIMITS, strict=True):
             if value is not None and (
                 isinstance(value, bool)
                 or not isinstance(cast(object, value), int)
@@ -937,21 +956,7 @@ class SisoRef010API:
 
         inspector = self.inspector
         standard = inspector.standard
-        page = self._query_backend.query(
-            inspector,
-            EntityQueryRequest(
-                entity_kind=entity_kind,
-                domain=domain,
-                country=country,
-                category=category,
-                subcategory=subcategory,
-                specific=specific,
-                extra=extra,
-                text=text,
-                limit=limit,
-                offset=offset,
-            ),
-        )
+        page = self._query_backend.query(inspector, request)
         return EntityQueryResults(
             title=standard.title,
             date=standard.date.isoformat() if standard.date is not None else "",

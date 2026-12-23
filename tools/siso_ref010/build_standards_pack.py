@@ -8,6 +8,7 @@ import lzma
 import xml.etree.ElementTree as ET
 from hashlib import sha1, sha256
 from pathlib import Path
+from typing import NamedTuple
 
 from tools.siso_ref010.standard_metadata import PackedEdition, ProvenanceRegistry, StandardPackIndex
 
@@ -66,7 +67,12 @@ def pack_is_current(data_dir: Path = DATA) -> bool:
     return index.raw_size == offset
 
 
-def build(preset: int = 9) -> tuple[int, int]:
+class PackSummary(NamedTuple):
+    editions: int
+    size_bytes: int
+
+
+def build(preset: int = 9) -> PackSummary:
     manifest = ProvenanceRegistry.model_validate_json((DATA / "PROVENANCE.json").read_bytes())
     editions: list[PackedEdition] = []
     payloads: list[bytes] = []
@@ -124,7 +130,7 @@ def build(preset: int = 9) -> tuple[int, int]:
     (DATA / "index.json").write_text(
         json.dumps(index.model_dump(mode="json"), indent=2) + "\n", encoding="utf-8"
     )
-    return len(editions), len(pack)
+    return PackSummary(len(editions), len(pack))
 
 
 def main() -> int:
@@ -139,8 +145,8 @@ def main() -> int:
         current = pack_is_current()
         print("Standards pack is current" if current else "Standards pack needs rebuilding")
         return 0 if current else 1
-    count, size = build()
-    print(f"Packed {count} editions into {size:,} bytes")
+    summary = build()
+    print(f"Packed {summary.editions} editions into {summary.size_bytes:,} bytes")
     return 0
 
 

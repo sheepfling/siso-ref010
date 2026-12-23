@@ -77,6 +77,34 @@ variants for structured output, then serialize at the CLI boundary. Review
 changes to diagnostics, required fields, aliases, stored types and output
 formats for compatibility. Record breaking changes in the changelog.
 
+### Named records, snapshots and copying
+
+Use named fields for distinct roles, including records stored inside
+collections. Use a named tuple for positional compatibility and a dataclass
+for ordinary internal records. Public record types need an import path and
+tests for field access and existing unpacking behavior.
+
+The following positional formats support existing callers and protocols.
+
+- Catalog mappings accept ordinary `(kind, domain)` keys. Requiring a
+  nominal key type would invalidate existing typed dictionary lookups.
+- XML attributes and metadata retain ordered name/value pairs, including
+  duplicate metadata. These pairs interoperate with `dict()`, existing
+  `SourceInfo` constructors and the published two-item JSON arrays.
+- Edition diff schema 5 stores change-request bounds as two-item arrays.
+  Keep `ChangeRequest` objects in inspection and project their bounds when
+  preparing the serialized diff record.
+- DIS paths are variable-length code sequences in wire order. Full
+  seven-position results expose named fields. Python also defines the
+  positional pickle reduction protocol used by the exception types.
+
+Reuse immutable records and ordered results. Take a snapshot when retaining
+a one-shot prefix, sharing a read-only index or hashing a mutable byte buffer.
+Copying a Pydantic model with `model_copy(update=...)` requires trusted
+updates. Search hits retain typed source records. Separate XML occurrences
+need independent Pydantic field tracking, as described in the
+[parser memory notes](cold-start-performance.md#parser-strategy-and-compatibility).
+
 ## Shared orchestration
 
 `tools.ci` coordinates repository checks and package verification. It remains
