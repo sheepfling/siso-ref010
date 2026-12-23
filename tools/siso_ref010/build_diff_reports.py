@@ -22,6 +22,8 @@ def _write_json(path: Path, value: BaseModel) -> None:
 
 
 class EditionPair(NamedTuple):
+    """Retain the input order of a positional FROM:TO report request."""
+
     from_version: int
     to_version: int
 
@@ -31,7 +33,7 @@ def _parse_pair(value: str) -> EditionPair:
     if len(parts) != 2:
         raise ValueError("expected FROM:TO")
     try:
-        return EditionPair(int(parts[0]), int(parts[1]))
+        return EditionPair(from_version=int(parts[0]), to_version=int(parts[1]))
     except ValueError as error:
         raise ValueError("edition numbers must be integers") from error
 
@@ -42,9 +44,9 @@ def build_reports(
 ) -> list[Path]:
     output_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
-    for from_version, to_version in pairs:
-        stem = f"siso-ref-010-v{from_version}-to-v{to_version}"
-        diff = SisoRef010API.compare_editions(from_version, to_version, limit=None)
+    for pair in pairs:
+        stem = f"siso-ref-010-v{pair.from_version}-to-v{pair.to_version}"
+        diff = SisoRef010API.compare_editions(pair.from_version, pair.to_version, limit=None)
         summary = diff.summary()
         review_limit = max(summary.review_queue_count, 1)
         queue = diff.review_queue(limit=review_limit)

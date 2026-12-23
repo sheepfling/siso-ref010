@@ -18,7 +18,10 @@ from statistics import median
 from time import perf_counter_ns
 from typing import Any, TypeVar
 
-T = TypeVar("T")
+if sys.platform == "darwin" or sys.platform == "linux":
+    import resource
+
+_T = TypeVar("_T")
 DEFAULT_CODE = "1.2.225.7.8.7.1"
 MIB = 2**20
 
@@ -26,7 +29,7 @@ MIB = 2**20
 def current_rss_mib() -> float | None:
     """Current resident bytes, never the lifetime high-water mark."""
     try:
-        if sys.platform.startswith("linux"):
+        if sys.platform == "linux":
             resident_pages = int(Path("/proc/self/statm").read_text().split()[1])
             return resident_pages * os.sysconf("SC_PAGE_SIZE") / MIB
         if sys.platform == "darwin":
@@ -55,11 +58,12 @@ def current_rss_mib() -> float | None:
 
 def peak_rss_mib() -> float | None:
     """Lifetime high-water RSS; not memory remaining after an operation."""
-    if sys.platform not in ("darwin", "linux"):
+    if sys.platform == "darwin":
+        unit = 1
+    elif sys.platform == "linux":
+        unit = 1024
+    else:
         return None
-    import resource
-
-    unit = 1 if sys.platform == "darwin" else 1024
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit / MIB
 
 
@@ -68,7 +72,7 @@ class Measurements:
         self.trace = trace
         self.stages: dict[str, dict[str, float | int | None]] = {}
 
-    def run(self, name: str, operation: Callable[[], T], calls: int = 1) -> T:
+    def run(self, name: str, operation: Callable[[], _T], calls: int = 1) -> _T:
         """Keep only the final result; collect outside the timing window."""
         gc.collect()
         if self.trace:
@@ -92,7 +96,7 @@ class Measurements:
         return result
 
 
-def repeat_lookup(describe: Callable[[str], Any], code: str, count: int) -> None:
+def repeat_lookup(describe: Callable[[str], object], code: str, count: int) -> None:
     """Measure the public string-input API, discarding every result as a caller would."""
     for _ in range(count):
         describe(code)
@@ -129,7 +133,8 @@ def checkout_metadata(checkout: Path) -> dict[str, Any]:
 
 def source_provenance(version: int) -> dict[str, int | str]:
     """Hash exact source bytes after all measured stages and tracing have finished."""
-    from siso_ref010.snapshots import read_snapshot_bytes
+    # Reading the target checkout before tracing would warm the runtime under test.
+    from siso_ref010.snapshots import read_snapshot_bytes  # noqa: PLC0415
 
     payload = read_snapshot_bytes(version)
     return {"sha256": sha256(payload).hexdigest(), "size": len(payload)}
@@ -144,10 +149,11 @@ def measure_child(
     measurements = Measurements(trace)
     if trace:
         tracemalloc.start()
-    import pydantic
+    # This same script runs against different checkouts. Trace their imports from the first byte.
+    import pydantic  # noqa: PLC0415
 
-    from siso_ref010.api import SisoRef010API
-    from siso_ref010.sources import BUNDLED_STANDARD_SOURCE
+    from siso_ref010.api import SisoRef010API  # noqa: PLC0415
+    from siso_ref010.sources import BUNDLED_STANDARD_SOURCE  # noqa: PLC0415
 
     measurements.run("after_imports", lambda: None)
     api = measurements.run("load", lambda: SisoRef010API.from_source(BUNDLED_STANDARD_SOURCE, version))

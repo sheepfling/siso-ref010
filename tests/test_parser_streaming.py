@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+import siso_ref010.snapshots as snapshots
 from siso_ref010.models.standard import EntityTypeStandard
 from siso_ref010.parsing import EntityTypeXmlParser, ParseError
 from siso_ref010.parsing.xml import _XmlTextStream
@@ -207,8 +208,6 @@ def test_compact_models_keep_independent_field_tracking_and_shared_children() ->
 
 
 def test_benchmark_alternatives_preserve_models(monkeypatch: pytest.MonkeyPatch) -> None:
-    import siso_ref010.snapshots as snapshots
-
     xml = f'<ebv title="Test">{_table("Entity Types")}</ebv>'.encode()
     monkeypatch.setattr(snapshots, "read_snapshot_bytes", lambda _version: xml)
     results = [

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from functools import cached_property
 from threading import RLock
-from typing import Generic, NamedTuple, TypeVar, cast
+from typing import Generic, NamedTuple, Self, TypeVar, cast
 from weakref import WeakValueDictionary
 
 from ._paths import normalize_path
@@ -121,15 +122,16 @@ def _ambiguous_choice_error(
 _Code = TypeVar("_Code")
 
 
-class _CodeLabel(NamedTuple, Generic[_Code]):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _CodeLabel(Generic[_Code]):
     code: _Code
     description: str
 
 
 def _duplicate_descriptions(rows: Iterable[_CodeLabel[_Code]]) -> dict[_Code, tuple[str, ...]]:
     grouped: dict[_Code, list[str]] = {}
-    for code, description in rows:
-        grouped.setdefault(code, []).append(description)
+    for row in rows:
+        grouped.setdefault(row.code, []).append(row.description)
     return {code: tuple(labels) for code, labels in grouped.items() if len(labels) > 1}
 
 
@@ -197,7 +199,8 @@ class SearchPath(NamedTuple):
     labels: tuple[str, ...]
 
 
-class _SourceLabel(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _SourceLabel:
     depth: int
     description: str
 
@@ -222,14 +225,16 @@ def _search_descriptions(
                 extra=ExtraCode(padded[6]),
                 signed=False,
             )
-            source_rows_by_key.setdefault(key, []).append(_SourceLabel(len(fields), row.description))
+            source_rows_by_key.setdefault(key, []).append(
+                _SourceLabel(depth=len(fields), description=row.description)
+            )
 
     results: dict[EntityKey, SearchPath] = {}
     for key, source_rows in source_rows_by_key.items():
         if any(normalized in row.description.casefold() for row in source_rows):
             deepest = max(row.depth for row in source_rows)
             labels = tuple(row.description for row in source_rows if row.depth == deepest)
-            results[key] = SearchPath(deepest, labels)
+            results[key] = SearchPath(depth=deepest, labels=labels)
     return results
 
 
@@ -246,7 +251,7 @@ class ReferenceCatalog:
         self._children_cache: dict[tuple[EntityFieldCode, ...], dict[EntityFieldCode, str]] = {}
 
     @classmethod
-    def bundled(cls, version: int | None = None) -> ReferenceCatalog:
+    def bundled(cls, version: int | None = None) -> Self:
         """Load the selected bundled edition, defaulting to the latest available."""
         if version is None:
             versions = BUNDLED_STANDARD_SOURCE.versions
@@ -260,7 +265,7 @@ class ReferenceCatalog:
         return cls.from_source(BUNDLED_STANDARD_SOURCE, version)
 
     @classmethod
-    def from_source(cls, source: StandardSource, version: int) -> ReferenceCatalog:
+    def from_source(cls, source: StandardSource, version: int) -> Self:
         """Retrieve and parse one edition from a versioned standard source."""
         available = source.versions
         if type(version) is not int or version not in available:
@@ -270,14 +275,15 @@ class ReferenceCatalog:
                 code="unavailable_bundled_version" if bundled else "unavailable_source_version",
                 context={"version": version, "available": available},
             )
-        if type(source) is BundledStandardSource:
+        # Only the base catalog can safely skip __init__ when reusing a projection.
+        if cls is ReferenceCatalog and type(source) is BundledStandardSource:
             return cls._from_data(_bundled_catalog_data(version))
         xml = source.read_xml(version)
         standard = EntityTypeXmlParser.from_bytes(xml)
         return cls(standard)
 
     @classmethod
-    def _from_data(cls, data: CatalogData) -> ReferenceCatalog:
+    def _from_data(cls, data: CatalogData) -> Self:
         """Create a catalog with shared immutable data and per-instance caches."""
         catalog = cls.__new__(cls)
         catalog._data = data
@@ -285,7 +291,7 @@ class ReferenceCatalog:
         return catalog
 
     @classmethod
-    def from_xml(cls, path: PathInput) -> ReferenceCatalog:
+    def from_xml(cls, path: PathInput) -> Self:
         """Read a local XML file and index its entity and enumeration records."""
         source = normalize_path(path)
         return cls(EntityTypeXmlParser.from_file(source))
@@ -360,19 +366,23 @@ class ReferenceCatalog:
     @cached_property
     def _ambiguous_country_names(self) -> dict[CountryCode, tuple[str, ...]]:
         return _duplicate_descriptions(
-            _CodeLabel(cast(CountryCode, row.value), row.description) for row in self._data.country_rows
+            _CodeLabel(code=cast(CountryCode, row.value), description=row.description)
+            for row in self._data.country_rows
         )
 
     @cached_property
     def _ambiguous_kind_names(self) -> dict[KindCode, tuple[str, ...]]:
         return _duplicate_descriptions(
-            _CodeLabel(cast(KindCode, row.value), row.description) for row in self._data.kind_rows
+            _CodeLabel(code=cast(KindCode, row.value), description=row.description)
+            for row in self._data.kind_rows
         )
 
     @cached_property
     def _ambiguous_domain_names(self) -> dict[tuple[KindCode, DomainCode], tuple[str, ...]]:
         return _duplicate_descriptions(
-            _CodeLabel((row.kind, cast(DomainCode, row.choice.value)), row.choice.description)
+            _CodeLabel(
+                code=(row.kind, cast(DomainCode, row.choice.value)), description=row.choice.description
+            )
             for row in self._data.domain_rows
         )
 
@@ -497,7 +507,7 @@ class ReferenceCatalog:
                 legacy.append(original)
             if not display or shown != display[-1]:
                 display.append(shown)
-        return QualifiedLabels(" / ".join(legacy), " / ".join(display))
+        return QualifiedLabels(legacy=" / ".join(legacy), display=" / ".join(display))
 
     def get_description_of(self, entity: EntityType, fully_qualified: bool = False) -> str:
         """Return the most specific label or the qualified hierarchy when requested."""

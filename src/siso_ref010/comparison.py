@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import Annotated, ClassVar, Literal, NamedTuple, TypeAlias, get_args
+from typing import Annotated, ClassVar, Literal, Self, TypeAlias, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -20,7 +20,7 @@ from .inspection import (
     EnumerationValueStatus,
     ResolutionStatus,
 )
-from .models._inputs import EntityInput, complete_entity, entity_fields
+from .models._inputs import EntityInput, complete_entity, parse_entity_fields
 from .models.entity import EntityType
 from .models.standard import Attributes, EntityTypeStandard, Metadata, TableAnnotation
 from .parsing.xml import EntityTypeXmlParser
@@ -1162,25 +1162,26 @@ def _optional_source_bool(value: str | None) -> bool | None:
     return None
 
 
-class _ScopedUUID(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _ScopedUUID:
     scope: RecordScope
     uuid: str
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class _IdentityCounts:
     uuids: Counter[_ScopedUUID]
     codes: Counter[str]
 
     @classmethod
-    def from_records(cls, records: Iterable[ValueRecord]) -> _IdentityCounts:
+    def from_records(cls, records: Iterable[ValueRecord]) -> Self:
         uuids: Counter[_ScopedUUID] = Counter()
         codes: Counter[str] = Counter()
         for record in records:
             if record.stable_id is not None:
-                uuids[_ScopedUUID(record.scope, record.stable_id.casefold())] += 1
+                uuids[_ScopedUUID(scope=record.scope, uuid=record.stable_id.casefold())] += 1
             codes[_fallback_identity(record)] += 1
-        return cls(uuids, codes)
+        return cls(uuids=uuids, codes=codes)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -1236,7 +1237,7 @@ def _match_records(
     after_by_uuid: dict[_ScopedUUID, int] = {}
     for index, record in enumerate(after):
         if record.stable_id is not None:
-            key = _ScopedUUID(record.scope, record.stable_id.casefold())
+            key = _ScopedUUID(scope=record.scope, uuid=record.stable_id.casefold())
             if new_counts.uuids[key] == 1 and old_counts.uuids[key] == 1:
                 after_by_uuid[key] = index
     used_before: set[int] = set()
@@ -1246,7 +1247,7 @@ def _match_records(
         stable_id = old.stable_id
         if stable_id is None:
             continue
-        stable_key = _ScopedUUID(old.scope, stable_id.casefold())
+        stable_key = _ScopedUUID(scope=old.scope, uuid=stable_id.casefold())
         if stable_key in after_by_uuid:
             new_index = after_by_uuid[stable_key]
             pairs.append(_RecordPair(before=old, after=after[new_index], basis="uuid"))
@@ -1282,8 +1283,8 @@ def _record_changes(before: Sequence[ValueRecord], after: Sequence[ValueRecord])
     def unmatched_identity(row: ValueRecord) -> IdentityMatch:
         stable_id = row.stable_id
         if stable_id is not None and (
-            old_counts.uuids[_ScopedUUID(row.scope, stable_id.casefold())] > 1
-            or new_counts.uuids[_ScopedUUID(row.scope, stable_id.casefold())] > 1
+            old_counts.uuids[_ScopedUUID(scope=row.scope, uuid=stable_id.casefold())] > 1
+            or new_counts.uuids[_ScopedUUID(scope=row.scope, uuid=stable_id.casefold())] > 1
         ):
             return "ambiguous_uuid"
         fallback = _fallback_identity(row)
@@ -1295,8 +1296,8 @@ def _record_changes(before: Sequence[ValueRecord], after: Sequence[ValueRecord])
         diagnostics: set[IdentityDiagnosticCode] = set()
         stable_id = row.stable_id
         if stable_id is not None and (
-            old_counts.uuids[_ScopedUUID(row.scope, stable_id.casefold())] > 1
-            or new_counts.uuids[_ScopedUUID(row.scope, stable_id.casefold())] > 1
+            old_counts.uuids[_ScopedUUID(scope=row.scope, uuid=stable_id.casefold())] > 1
+            or new_counts.uuids[_ScopedUUID(scope=row.scope, uuid=stable_id.casefold())] > 1
         ):
             diagnostics.add("duplicate_uuid")
         fallback = _fallback_identity(row)
@@ -1377,7 +1378,8 @@ def _record_changes(before: Sequence[ValueRecord], after: Sequence[ValueRecord])
     return classified
 
 
-class _CauseKey(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _CauseKey:
     scope: RecordScope
     identifier: str
     stable_id: str | None
@@ -1407,7 +1409,7 @@ def _attach_derived_causes(changes: Sequence[EditionChange]) -> list[EditionChan
             if old != new
         ]
         causes = {
-            _CauseKey(parent.scope, parent.identifier, parent.stable_id)
+            _CauseKey(scope=parent.scope, identifier=parent.identifier, stable_id=parent.stable_id)
             for parent in parent_changes
             if parent.before is not None
             and any(
@@ -1702,7 +1704,7 @@ def compare_editions(
     if scope not in get_args(ComparisonScope):
         raise ValueError(f"Unsupported comparison scope: {scope!r}")
     if entity_prefix is not None:
-        entity_prefix = entity_fields(entity_prefix)
+        entity_prefix = parse_entity_fields(entity_prefix)
         if len(entity_prefix) < 3:
             raise ValueError("entity_prefix needs at least kind, domain and country")
     if enumeration_uid is not None and (type(enumeration_uid) is not int or enumeration_uid < 0):

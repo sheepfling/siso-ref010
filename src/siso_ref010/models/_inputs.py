@@ -38,7 +38,7 @@ def complete_entity(entity: EntityInput) -> EntityType:
     )
 
 
-def entity_fields(entity: EntityInput) -> tuple[int, ...]:
+def parse_entity_fields(entity: EntityInput) -> tuple[int, ...]:
     """Validate a full code or prefix without padding missing fields."""
     if isinstance(entity, EntityType):
         return entity.as_tuple()

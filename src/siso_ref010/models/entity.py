@@ -183,7 +183,16 @@ def create_key(
     booleans are implicitly coerced. Pass ``signed=False`` for an unsigned key.
     """
     return _pack_key(
-        EntityFields(kind, domain, country, category, subcategory, specific, extra), signed=signed
+        EntityFields(
+            kind=kind,
+            domain=domain,
+            country=country,
+            category=category,
+            subcategory=subcategory,
+            specific=specific,
+            extra=extra,
+        ),
+        signed=signed,
     )
 
 
@@ -301,13 +310,13 @@ class EntityType(BaseModel):
     def as_tuple(self) -> EntityFields:
         """Return the seven numeric fields in DIS wire order."""
         return EntityFields(
-            self.kind,
-            self.domain,
-            self.country,
-            self.category,
-            self.subcategory,
-            self.specific,
-            self.extra,
+            kind=self.kind,
+            domain=self.domain,
+            country=self.country,
+            category=self.category,
+            subcategory=self.subcategory,
+            specific=self.specific,
+            extra=self.extra,
         )
 
     def get_kind(self) -> EntityKind | None:
@@ -335,12 +344,12 @@ class EntityType(BaseModel):
         return struct.pack(">BBHBBBB", *self.as_tuple())
 
     @classmethod
-    def from_string(cls, enum_string: str, separator: str = ".") -> EntityType:
+    def from_string(cls, enum_string: str, separator: str = ".") -> Self:
         """Parse seven decimal fields separated by the supplied delimiter."""
         return cls(*decimal_fields(enum_string, prefix=False, separator=separator))
 
     @classmethod
-    def from_key(cls, key: int) -> EntityType:
+    def from_key(cls, key: int) -> Self:
         """Unpack a signed or unsigned 64-bit key, rejecting out-of-range values."""
         if not _is_integer(key):
             raise SisoRef010TypeError(
@@ -357,7 +366,7 @@ class EntityType(BaseModel):
         return cls(*((key >> shift) & limit for shift, limit in zip(SHIFTS, LIMITS, strict=True)))
 
     @classmethod
-    def from_bytes(cls, value: bytes | bytearray | memoryview) -> EntityType:
+    def from_bytes(cls, value: bytes | bytearray | memoryview) -> Self:
         """Decode exactly eight bytes in network byte order."""
         if not isinstance(cast(object, value), (bytes, bytearray, memoryview)):
             raise SisoRef010TypeError(
@@ -453,13 +462,13 @@ class EntityTypePrefix(BaseModel):
     def as_tuple(self) -> EntityPrefixValues:
         """Return all seven positions with None for omitted fields."""
         return EntityPrefixValues(
-            self.kind,
-            self.domain,
-            self.country,
-            self.category,
-            self.subcategory,
-            self.specific,
-            self.extra,
+            kind=self.kind,
+            domain=self.domain,
+            country=self.country,
+            category=self.category,
+            subcategory=self.subcategory,
+            specific=self.specific,
+            extra=self.extra,
         )
 
     @property

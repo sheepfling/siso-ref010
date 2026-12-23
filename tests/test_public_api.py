@@ -10,12 +10,20 @@ from importlib import import_module
 from pathlib import Path
 from pkgutil import walk_packages
 from types import ModuleType
-from typing import NewType, cast, get_args, get_origin, get_overloads, get_type_hints
+from typing import NewType, assert_type, cast, get_args, get_origin, get_overloads, get_type_hints
 
 import pytest
 from pydantic import BaseModel
 
 import siso_ref010
+from siso_ref010 import DomainCode, EntityType, EntityTypePrefix, KindCode, SisoRef010API, api, parsing
+from siso_ref010.api import EditionAPI
+from siso_ref010.catalog import QualifiedLabels, ReferenceCatalog, SearchPath
+from siso_ref010.models.entity import EntityFields, EntityPrefixFields, EntityPrefixValues
+from siso_ref010.models.standard import EntityTypeStandard
+from siso_ref010.parsing import EntityTypeXmlParser, PathInput
+from siso_ref010.projection import DomainRow
+from siso_ref010.sources import BundledStandardSource
 
 
 def _public_modules() -> list[str]:
@@ -79,9 +87,6 @@ def test_python_floor_matches_development_tools() -> None:
 
 
 def test_entity_constructors_accept_their_declared_fields() -> None:
-    from siso_ref010 import EntityType, EntityTypePrefix
-    from siso_ref010.models.entity import EntityPrefixFields
-
     signature = inspect.signature(EntityType)
     assert tuple(signature.parameters) == tuple(EntityType.model_fields)
     assert all(p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD for p in signature.parameters.values())
@@ -101,18 +106,12 @@ def test_entity_constructors_accept_their_declared_fields() -> None:
 
 
 def test_package_reexports_are_public_at_source() -> None:
-    from siso_ref010 import api
-
     for name in ("BundledEdition", "EnumerationNameResolution", "EnumerationNameStatus"):
         assert name in api.__all__
     assert siso_ref010.BundledEdition is api.BundledEdition
 
 
 def test_xml_loaders_share_a_public_path_type() -> None:
-    from siso_ref010 import SisoRef010API, parsing
-    from siso_ref010.catalog import ReferenceCatalog
-    from siso_ref010.parsing import EntityTypeXmlParser, PathInput
-
     assert "PathInput" in parsing.__all__
     for load in (SisoRef010API.from_xml, ReferenceCatalog.from_xml, EntityTypeXmlParser.from_file):
         assert get_type_hints(load)["path"] == PathInput
@@ -209,9 +208,6 @@ def test_error_context_is_read_only_and_survives_pickling() -> None:
 
 
 def test_wire_records_preserve_tuple_interoperability() -> None:
-    from siso_ref010 import EntityType, EntityTypePrefix
-    from siso_ref010.models.entity import EntityFields, EntityPrefixValues
-
     entity = EntityType(1, 3, 153, 6, 4, 2, 0)
     fields: EntityFields = entity.as_tuple()
     assert fields == (1, 3, 153, 6, 4, 2, 0)
@@ -226,9 +222,6 @@ def test_wire_records_preserve_tuple_interoperability() -> None:
 
 
 def test_edition_iteration_preserves_order_without_reading_ahead() -> None:
-    from siso_ref010 import SisoRef010API
-    from siso_ref010.api import EditionAPI
-
     class Source:
         versions = (1, 2)
 
@@ -241,20 +234,15 @@ def test_edition_iteration_preserves_order_without_reading_ahead() -> None:
 
     editions = SisoRef010API.iter_editions(source=Source(), versions=versions())
     first: EditionAPI = next(editions)
-    version, api = first
+    version, edition = first
     assert first.version == version == 2
-    assert first.api is api
-    assert api.inspector.title == "Edition 2"
+    assert first.api is edition
+    assert edition.inspector.title == "Edition 2"
     with pytest.raises(RuntimeError, match="exhausted"):
         next(editions)
 
 
 def test_domain_rows_keep_named_choices_and_legacy_mapping_keys() -> None:
-    from siso_ref010 import DomainCode, KindCode
-    from siso_ref010.catalog import ReferenceCatalog
-    from siso_ref010.parsing import EntityTypeXmlParser
-    from siso_ref010.projection import DomainRow
-
     catalog = ReferenceCatalog(
         EntityTypeXmlParser.from_string(
             '<ebv><enum uid="8" name="Platform Domain" applicability="1">'
@@ -272,10 +260,6 @@ def test_domain_rows_keep_named_choices_and_legacy_mapping_keys() -> None:
 
 
 def test_catalog_search_preserves_named_results_and_tuple_unpacking() -> None:
-    from siso_ref010 import EntityType
-    from siso_ref010.catalog import QualifiedLabels, ReferenceCatalog, SearchPath
-    from siso_ref010.parsing import EntityTypeXmlParser
-
     catalog = ReferenceCatalog(
         EntityTypeXmlParser.from_string(
             '<ebv><cet name="Entity Types"><entity kind="1" domain="3" country="153">'
@@ -290,3 +274,45 @@ def test_catalog_search_preserves_named_results_and_tuple_unpacking() -> None:
     path: SearchPath = catalog.search_paths("Example")[entity.to_key(signed=False)]
     assert path == (4, ("Example",))
     assert path.depth == 4 and path.labels == ("Example",)
+
+
+def test_entity_factories_preserve_subclass() -> None:
+    class Entity(EntityType):
+        pass
+
+    original = assert_type(Entity.from_string("1.2.225.1.3.3.4"), Entity)
+    packed = assert_type(Entity.from_key(original.to_key()), Entity)
+    decoded = assert_type(Entity.from_bytes(original.to_bytes()), Entity)
+    assert type(original) is type(packed) is type(decoded) is Entity
+    assert original == packed == decoded
+
+
+def test_catalog_and_api_factories_initialize_subclasses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Catalog(ReferenceCatalog):
+        def __init__(self, standard: EntityTypeStandard | None = None) -> None:
+            super().__init__(standard)
+            self.initialized = True
+
+    class Client(SisoRef010API):
+        pass
+
+    xml = b'<ebv title="Custom"/>'
+    path = tmp_path / "edition.xml"
+    path.write_bytes(xml)
+    monkeypatch.setattr(BundledStandardSource, "versions", (9999,))
+    monkeypatch.setattr(BundledStandardSource, "read_xml", lambda self, version: xml)
+    source = BundledStandardSource()
+    version = source.versions[0]
+    bundled = assert_type(Catalog.bundled(version), Catalog)
+    supplied = assert_type(Catalog.from_source(source, version), Catalog)
+    local = assert_type(Catalog.from_xml(path), Catalog)
+    for catalog in (bundled, supplied, local):
+        assert type(catalog) is Catalog
+        assert catalog.initialized
+
+    default_client = assert_type(Client.bundled(version), Client)
+    source_client = assert_type(Client.from_source(source, version), Client)
+    local_client = assert_type(Client.from_xml(path), Client)
+    assert type(default_client) is type(source_client) is type(local_client) is Client

@@ -5,20 +5,19 @@ from __future__ import annotations
 import dataclasses
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, MutableMapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import cached_property
-from typing import Annotated, ClassVar, Literal, NamedTuple, cast
+from typing import Annotated, ClassVar, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from ._references import referenced_tables
 from ._version import __version__
 from .errors import SisoRef010TypeError, SisoRef010ValueError
-from .models import _inputs
 from .models._fields import NAMES
-from .models._inputs import EntityInput, typed_entity
+from .models._inputs import EntityInput, parse_entity_fields, typed_entity
 from .models.entity import EntityType, EntityTypePrefix
 from .models.standard import (
     Attributes,
@@ -70,17 +69,20 @@ __all__ = [
 ]
 
 
-class _TableContext(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _TableContext:
     uid: int | None = None
     name: str | None = None
 
 
-class _SourceOccurrence(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _SourceOccurrence:
     location: str
     table: _TableContext
 
 
-class _LocatedEntry(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _LocatedEntry:
     entry: ReferenceEntry
     location: str
 
@@ -390,7 +392,7 @@ class EntityResolution(_InspectionModel):
     @property
     def entity(self) -> EntityType | EntityTypePrefix:
         """The requested code, retaining unknown fields and the original prefix depth."""
-        return typed_entity(self.requested_fields or _inputs.entity_fields(self.code))
+        return typed_entity(self.requested_fields or parse_entity_fields(self.code))
 
     @property
     def is_exact(self) -> bool:
@@ -899,7 +901,7 @@ def _walk_entries_with_location(entries: Iterable[ReferenceEntry], parent: str) 
             else f"{entry.tag}[index={index}]"
         )
         location = f"{parent}/{identity}"
-        yield _LocatedEntry(entry, location)
+        yield _LocatedEntry(entry=entry, location=location)
         yield from _walk_entries_with_location(entry.children, location)
 
 
@@ -929,7 +931,8 @@ def _walk_table_entries(
         yield from _walk_table_entries(table, child, path)
 
 
-class _EntityRecord(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _EntityRecord:
     entry: ReferenceEntry
     codes: tuple[int, ...]
     path: tuple[str, ...]
@@ -969,7 +972,9 @@ def _walk_entity_records(
                 path = (*parent_path, label)
                 if _entry_has_value(row):
                     codes = (*parents, row.value) if row.value is not None else tuple(parents)
-                    yield _EntityRecord(row, codes, path, table, entry.source)
+                    yield _EntityRecord(
+                        entry=row, codes=codes, path=path, table=table, reference_source=entry.source
+                    )
                 for value in (selected,) if selected is not None else _entry_numeric_values(row):
                     for child in entry.children:
                         yield from _walk_entity_records(
@@ -982,7 +987,7 @@ def _walk_entity_records(
     path = (*parent_path, label)
     if _entry_has_value(entry):
         codes = (*parents, entry.value) if entry.value is not None else tuple(parents)
-        yield _EntityRecord(entry, codes, path)
+        yield _EntityRecord(entry=entry, codes=codes, path=path)
     for value in (selected,) if selected is not None else _entry_numeric_values(entry):
         for child in entry.children:
             yield from _walk_entity_records(enumerations_by_uid, child, (*parents, value), path, target)
@@ -999,7 +1004,7 @@ def _walk_entity_entries(
         yield record.to_value()
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class _SearchMatch:
     value: EditionValue
     fields: tuple[str, ...]
@@ -1009,19 +1014,21 @@ class _SearchMatch:
         return EditionSearchHit(**dict(self.value), matched_fields=self.fields)
 
 
-class _DiagnosticKey(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _DiagnosticKey:
     severity: DiagnosticSeverity
     code: str
     table_uid: int | None
     table_name: str | None
 
 
-class _BranchKey(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _BranchKey:
     kind: int
     domain: int
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, kw_only=True)
 class _RootCodes:
     scalars: set[int] = field(default_factory=set[int])
     ranges: list[range] = field(default_factory=list[range])
@@ -1281,7 +1288,7 @@ class EditionInspector:
         """Keep source order across generic and country-specific branches."""
         groups: dict[_BranchKey, list[EntityBranch]] = {}
         for branch in self.standard.entity_types:
-            groups.setdefault(_BranchKey(branch.kind, branch.domain), []).append(branch)
+            groups.setdefault(_BranchKey(kind=branch.kind, domain=branch.domain), []).append(branch)
         return groups
 
     @cached_property
@@ -1294,7 +1301,7 @@ class EditionInspector:
             raise SisoRef010TypeError(
                 "entity_fields must contain integers, not booleans", code="invalid_field_type"
             )
-        fields = _inputs.entity_fields(entity_fields)
+        fields = parse_entity_fields(entity_fields)
         if len(fields) < 4:
             raise SisoRef010ValueError(
                 "entity_fields must contain four through seven hierarchy values", code="invalid_path_length"
@@ -1303,7 +1310,7 @@ class EditionInspector:
 
     def _matching_path(self, fields: tuple[int, ...]) -> tuple[EditionValue, ...]:
         matches: list[EditionValue] = []
-        for branch in self._branches.get(_BranchKey(fields[0], fields[1]), ()):
+        for branch in self._branches.get(_BranchKey(kind=fields[0], domain=fields[1]), ()):
             if branch.country not in (0, fields[2]):
                 continue
             prefix = (branch.kind, branch.domain, branch.country)
@@ -1318,7 +1325,7 @@ class EditionInspector:
 
     def resolve_entity(self, entity_fields: EntityInput) -> EntityResolution:
         """Resolve a full entity code or prefix without hiding unknown components."""
-        entity_fields = _inputs.entity_fields(entity_fields)
+        entity_fields = parse_entity_fields(entity_fields)
         if not entity_fields:
             raise SisoRef010ValueError(
                 "Supply at least kind to resolve a prefix. Use kinds() to browse available codes.",
@@ -1339,14 +1346,16 @@ class EditionInspector:
             component = field_names[field_index]
             if field_index == 0:
                 known = self._has_enumeration_value("Entity Kind", selected_value) or any(
-                    kind == selected_value for kind, _ in self._branches
+                    branch.kind == selected_value for branch in self._branches
                 )
             elif field_index == 1:
-                known = _BranchKey(entity_fields[0], selected_value) in self._branches
+                known = _BranchKey(kind=entity_fields[0], domain=selected_value) in self._branches
             else:
                 known = self._has_enumeration_value("Country", selected_value) or any(
                     branch.country == selected_value
-                    for branch in self._branches.get(_BranchKey(entity_fields[0], entity_fields[1]), ())
+                    for branch in self._branches.get(
+                        _BranchKey(kind=entity_fields[0], domain=entity_fields[1]), ()
+                    )
                 )
             if selected_value == 0 and not known:
                 unspecified_components.extend(
@@ -1529,7 +1538,7 @@ class EditionInspector:
         for value in self._values:
             fields = _search_fields(value, normalized)
             if fields:
-                matches.append(_SearchMatch(value, fields))
+                matches.append(_SearchMatch(value=value, fields=fields))
         matches.sort(key=lambda match: _stable_value_key(match.value))
         stop = len(matches) if limit is None else min(offset + limit, len(matches))
         return EditionSearchResults(
@@ -1599,9 +1608,23 @@ class EditionInspector:
         source_locations: dict[str, list[_SourceOccurrence]] = {}
         source_uid_locations: dict[str, list[_SourceOccurrence]] = {}
 
-        def inspect_row(entry: ReferenceEntry, location: str, context: _TableContext) -> None:
-            _collect_source_uuid(source_locations, entry.source, location, *context)
-            _collect_source_uid(source_uid_locations, entry.source, location, *context)
+        no_table = _TableContext()
+
+        def collect_source(source: SourceInfo, location: str, context: _TableContext) -> None:
+            uuid = source.get("uuid")
+            uid = source.get("uid")
+            if not (uuid or uid):
+                return
+            occurrence = _SourceOccurrence(location=location, table=context)
+            if uuid:
+                source_locations.setdefault(uuid.casefold(), []).append(occurrence)
+            if uid:
+                source_uid_locations.setdefault(uid.casefold(), []).append(occurrence)
+
+        def inspect_row(row: _LocatedEntry, context: _TableContext) -> None:
+            entry = row.entry
+            location = row.location
+            collect_source(entry.source, location, context)
             if entry.tag == "subcategory_xref":
                 raw_uid = entry.source.get("xref")
                 try:
@@ -1640,26 +1663,22 @@ class EditionInspector:
 
         for table in self.standard.enumerations:
             table_location = f"enumeration[uid={table.uid}] {table.name!r}"
-            context = _TableContext(table.uid, table.name)
-            _collect_source_uuid(source_locations, table.source, table_location, *context)
-            _collect_source_uid(source_uid_locations, table.source, table_location, *context)
+            context = _TableContext(uid=table.uid, name=table.name)
+            collect_source(table.source, table_location, context)
             for index, annotation in enumerate(table.annotations):
                 annotation_location = f"{table_location}/annotation[{index}]"
-                _collect_source_uuid(source_locations, annotation.source, annotation_location, *context)
-                _collect_source_uid(source_uid_locations, annotation.source, annotation_location, *context)
-            for entry, location in _walk_entries_with_location(table.entries, table_location):
-                inspect_row(entry, location, context)
+                collect_source(annotation.source, annotation_location, context)
+            for row in _walk_entries_with_location(table.entries, table_location):
+                inspect_row(row, context)
             _check_overlaps(table.entries, table_location, add, table_uid=table.uid, table_name=table.name)
 
         if self.standard.entity_table is not None:
-            _collect_source_uuid(source_locations, self.standard.entity_table, "entity_table")
-            _collect_source_uid(source_uid_locations, self.standard.entity_table, "entity_table")
+            collect_source(self.standard.entity_table, "entity_table", no_table)
         for branch in self.standard.entity_types:
             branch_location = f"entity[kind={branch.kind},domain={branch.domain},country={branch.country}]"
-            _collect_source_uuid(source_locations, branch.source, branch_location)
-            _collect_source_uid(source_uid_locations, branch.source, branch_location)
-            for entry, location in _walk_entries_with_location(branch.categories, branch_location):
-                inspect_row(entry, location, _TableContext())
+            collect_source(branch.source, branch_location, no_table)
+            for row in _walk_entries_with_location(branch.categories, branch_location):
+                inspect_row(row, no_table)
             _check_overlaps(branch.categories, branch_location, add)
 
         def common_table_context(occurrences: Iterable[_SourceOccurrence]) -> _TableContext:
@@ -1669,8 +1688,8 @@ class EditionInspector:
             uids = {context.uid for context in contexts}
             if len(uids) == 1 and None not in uids:
                 names = sorted({context.name for context in contexts if context.name is not None})
-                return _TableContext(next(iter(uids)), " / ".join(names) if names else None)
-            return _TableContext()
+                return _TableContext(uid=next(iter(uids)), name=" / ".join(names) if names else None)
+            return no_table
 
         for uuid, occurrences in sorted(source_locations.items()):
             if len(occurrences) > 1:
@@ -1722,7 +1741,12 @@ class EditionInspector:
         # The finding sort above already orders groups by severity, code and table.
         grouped: dict[_DiagnosticKey, list[EditionDiagnostic]] = {}
         for finding in findings:
-            key = _DiagnosticKey(finding.severity, finding.code, finding.table_uid, finding.table_name)
+            key = _DiagnosticKey(
+                severity=finding.severity,
+                code=finding.code,
+                table_uid=finding.table_uid,
+                table_name=finding.table_name,
+            )
             grouped.setdefault(key, []).append(finding)
         groups = tuple(
             EditionDiagnosticGroup(
@@ -2014,7 +2038,7 @@ class EditionInspector:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class _SourceRecordSignature:
     """Comparable, context-free fields from one parsed source row."""
 
@@ -2236,34 +2260,6 @@ def _validate_nonnegative_integer(value: int, label: str) -> None:
         )
 
 
-def _collect_source_uuid(
-    locations: MutableMapping[str, list[_SourceOccurrence]],
-    source: SourceInfo,
-    location: str,
-    table_uid: int | None = None,
-    table_name: str | None = None,
-) -> None:
-    uuid = source.get("uuid")
-    if uuid:
-        locations.setdefault(uuid.casefold(), []).append(
-            _SourceOccurrence(location, _TableContext(table_uid, table_name))
-        )
-
-
-def _collect_source_uid(
-    locations: MutableMapping[str, list[_SourceOccurrence]],
-    source: SourceInfo,
-    location: str,
-    table_uid: int | None = None,
-    table_name: str | None = None,
-) -> None:
-    uid = source.get("uid")
-    if uid:
-        locations.setdefault(uid.casefold(), []).append(
-            _SourceOccurrence(location, _TableContext(table_uid, table_name))
-        )
-
-
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _Interval:
     minimum: int
@@ -2352,7 +2348,7 @@ def _check_overlaps(
                 )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class _AliasDescription:
     primary: str
     alias: str
@@ -2364,7 +2360,7 @@ def _alias_description(description: str) -> _AliasDescription | None:
         return None
     primary = " ".join(re.findall(r"[a-z0-9]+", match.group(1).casefold()))
     alias = " ".join(re.findall(r"[a-z0-9]+", match.group(2).casefold()))
-    return _AliasDescription(primary, alias) if primary and alias and primary != alias else None
+    return _AliasDescription(primary=primary, alias=alias) if primary and alias and primary != alias else None
 
 
 def _has_reciprocal_alias_labels(first: str, second: str) -> bool:
@@ -2424,7 +2420,8 @@ def _search_fields(value: EditionValue, normalized: str) -> tuple[str, ...]:
     )
 
 
-class _ValueOrder(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True, order=True)
+class _ValueOrder:
     kind: str
     table_uid: int
     hierarchy: tuple[int, ...]
@@ -2437,16 +2434,17 @@ class _ValueOrder(NamedTuple):
 
 
 def _stable_value_key(value: EditionValue) -> _ValueOrder:
+    minimum = value.value if value.value is not None else value.value_min
     return _ValueOrder(
-        value.kind.value,
-        value.table_uid if value.table_uid is not None else -1,
-        value.hierarchy_codes,
-        value.value if value.value is not None else value.value_min if value.value_min is not None else -1,
-        value.value_max if value.value_max is not None else -1,
-        value.tag,
-        value.description or "",
-        value.uuid or "",
-        value.path,
+        kind=value.kind.value,
+        table_uid=value.table_uid if value.table_uid is not None else -1,
+        hierarchy=value.hierarchy_codes,
+        minimum=minimum if minimum is not None else -1,
+        maximum=value.value_max if value.value_max is not None else -1,
+        tag=value.tag,
+        description=value.description or "",
+        uuid=value.uuid or "",
+        path=value.path,
     )
 
 

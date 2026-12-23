@@ -37,7 +37,7 @@ __all__ = [
 ]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class _CatalogRow:
     """One expanded hierarchy entry and the entity fields that contain it."""
 
@@ -199,7 +199,7 @@ def _walk_entry(
                 if row.description is None:
                     continue
                 for value in _entry_values(row):
-                    yield _CatalogRow(parents, value, row.description)
+                    yield _CatalogRow(parents=parents, value=value, description=row.description)
                     next_parents = (*parents, value)
                     for child in entry.children:
                         yield from _walk_entry(child, next_parents, enumerations_by_uid)
@@ -208,13 +208,13 @@ def _walk_entry(
     if entry.description is None:
         return
     for value in _entry_values(entry):
-        yield _CatalogRow(parents, value, entry.description)
+        yield _CatalogRow(parents=parents, value=value, description=entry.description)
         next_parents = (*parents, value)
         for child in entry.children:
             yield from _walk_entry(child, next_parents, enumerations_by_uid)
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, kw_only=True)
 class _EnumerationIndexes:
     countries: dict[CountryCode, str] = field(default_factory=dict[CountryCode, str])
     country_rows: list[CatalogChild] = field(default_factory=list[CatalogChild])
@@ -254,15 +254,17 @@ def _build_enumeration_indexes(standard: EntityTypeStandard) -> _EnumerationInde
                     indexes.domains[(kind, DomainCode(row.value))] = row.description
                     indexes.domain_rows.append(
                         DomainRow(
-                            kind,
-                            CatalogChild(DomainCode(row.value), row.description, len(indexes.domain_rows)),
+                            kind=kind,
+                            choice=CatalogChild(
+                                DomainCode(row.value), row.description, len(indexes.domain_rows)
+                            ),
                         )
                     )
             continue
     return indexes
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, kw_only=True)
 class _HierarchyIndexes:
     categories: dict[EntityKey, str] = field(default_factory=dict[EntityKey, str])
     subcategories: dict[EntityKey, str] = field(default_factory=dict[EntityKey, str])

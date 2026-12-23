@@ -19,7 +19,7 @@ from siso_ref010.inspection import (
 )
 from siso_ref010.models.standard import ChangeRequest
 from siso_ref010.parsing import EntityTypeXmlParser
-from siso_ref010.reporting import render_json, render_markdown, render_terminal
+from siso_ref010.reporting import _render_example, render_json, render_markdown, render_terminal
 
 
 def _inspector_api() -> SisoRef010API:
@@ -285,8 +285,6 @@ def test_edition_report_and_diagnostics_expose_integrity_and_source_findings() -
 
 
 def test_report_renderers_handle_unavailable_sections_and_bad_example_types() -> None:
-    from siso_ref010.reporting import _render_example
-
     report = _inspector_api().inspector.report()
     empty_diagnostics = report.diagnostics.model_copy(
         update={"total": 0, "counts": {}, "severity_counts": {}, "groups": (), "findings": ()}

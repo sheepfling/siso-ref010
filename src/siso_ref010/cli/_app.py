@@ -287,13 +287,7 @@ def _handle_api_command(command: str, args: argparse.Namespace, machine: bool, a
             f"siso-ref010 {info.version}\nData: {info.data_source}\n"
             f"Data version: {info.data_version or 'unspecified'}"
         )
-        for label, count in (
-            ("countries", info.counts.countries),
-            ("kinds", info.counts.kinds),
-            ("domains", info.counts.domains),
-            ("categories", info.counts.categories),
-            ("subcategories", info.counts.subcategories),
-        ):
+        for label, count in info.counts.model_dump().items():
             print(f"{label}: {count}")
     elif command == "describe":
         code = _describe.read_code(args)

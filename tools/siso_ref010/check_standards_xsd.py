@@ -9,8 +9,8 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple
 from xml.etree import ElementTree
 
 from pydantic import ValidationError
@@ -42,7 +42,8 @@ def _schema_namespace(path: Path) -> str | None:
     return ElementTree.parse(path).getroot().get("targetNamespace")
 
 
-class _Registries(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Registries:
     editions: dict[int, ProvenanceEntry]
     historical: dict[int, ValidationSchema]
     current_namespace: str
@@ -90,7 +91,12 @@ def _load_registries() -> _Registries:
         missing = sorted(expected_historical_versions - historical.keys())
         extra = sorted(historical.keys() - expected_historical_versions)
         raise ValueError(f"Historical XSD set mismatch; missing={missing}, extra={extra}")
-    return _Registries(editions, historical, xsd_artifact.schema_namespace, xsd_artifact.sha256)
+    return _Registries(
+        editions=editions,
+        historical=historical,
+        current_namespace=xsd_artifact.schema_namespace,
+        current_sha256=xsd_artifact.sha256,
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -6,6 +6,7 @@ from weakref import ref
 
 import pytest
 
+import siso_ref010.snapshots as snapshots
 from siso_ref010 import CountryCode, EntityTypePrefix, SisoRef010API, SisoRef010ValueError
 from siso_ref010.catalog import (
     _BUNDLED_CATALOG_DATA_CACHE,
@@ -84,8 +85,6 @@ def test_cli_can_select_bundled_standard(capsys: pytest.CaptureFixture[str]) -> 
 def test_bundled_edition_metadata_comes_from_index_without_loading_xml(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import siso_ref010.snapshots as snapshots
-
     def fail_if_pack_is_verified() -> None:
         raise AssertionError("edition discovery must not open or verify the XML pack")
 
@@ -103,8 +102,6 @@ def test_bundled_edition_metadata_comes_from_index_without_loading_xml(
 def test_future_synthetic_editions_drive_discovery_defaults_and_inspection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import siso_ref010.snapshots as snapshots
-
     payloads = {
         version: (
             f'<ebv title="Synthetic edition v{version}" date="2026-01-0{version}">'

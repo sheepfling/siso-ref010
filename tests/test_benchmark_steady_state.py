@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from siso_ref010.api import SisoRef010API
 from tools.siso_ref010 import benchmark_steady_state as benchmark
 
 STAGE_KEYS = {
@@ -168,8 +169,6 @@ def test_rejects_nonpositive_counts(monkeypatch: pytest.MonkeyPatch, option: str
 def test_child_result_schema_and_stage_order(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, warmup: bool
 ) -> None:
-    from siso_ref010.api import SisoRef010API
-
     calls = []
 
     class FakeAPI:

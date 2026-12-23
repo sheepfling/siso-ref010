@@ -54,13 +54,32 @@ Ruff checks export ordering and Google-style docstrings. The tests in
 Pydantic field descriptions and default validation. Run them with
 `python -m pytest tests/test_public_api.py`.
 
+### Import direction and timing
+
+Import dependencies at module scope. Keep shared models independent of their
+consumers. Only the package entry point and tools may depend on the CLI from
+outside it. The runtime package must remain independent of the tools.
+`tests/test_dependencies.py` checks these boundaries and detects cycles in
+explicit imports, including imports inside guards. Run it alongside the
+public API tests to check runtime annotation resolution.
+
+Ruff enforces `PLC0415`. The benchmark drivers have a narrow exception for
+imports under measurement and for parent-only edition discovery. A cold
+child must start its clock or allocation trace before loading the library.
+The benchmark workload imports its dependencies eagerly when the timed
+stage starts. The steady-state driver runs unchanged against a selected
+checkout, so it loads that checkout inside the trace. Platform-specific
+RSS measurement uses the standard `resource` module where available.
+
 ### Python 3.11 compatibility exception
 
 This project retains Python 3.11 support for existing consumers. Raising
 the minimum to the engineering baseline of 3.12 would exclude supported
 installations. Python 3.11 cannot parse native type aliases or type
 parameters. Use `TypeAlias` and `TypeVar` until the minimum is raised in
-a breaking release. Change the package metadata, Ruff, both Pyright
+a breaking release. Derive choices from direct literal aliases with
+`get_args(Alias)` on this baseline. Use `Self` for factories that construct
+the receiving class. Change the package metadata, Ruff, both Pyright
 projects, CI endpoints and installation guide together at that point.
 
 ### Constructor and data contracts
@@ -81,8 +100,14 @@ formats for compatibility. Record breaking changes in the changelog.
 
 Use named fields for distinct roles, including records stored inside
 collections. Use a named tuple for positional compatibility and a dataclass
-for ordinary internal records. Public record types need an import path and
-tests for field access and existing unpacking behavior.
+with keyword-only fields for ordinary internal records. Construct and read
+records by name. Public record types need an import path and tests for
+field access and existing unpacking behavior. Keep dictionary contracts
+at boundaries such as JSON envelopes and typed keyword forwarding.
+
+Use the catalog constructor when subclassing so initialization can establish
+additional state. Only the base catalog can reuse a bundled projection by
+skipping initialization.
 
 The following positional formats support existing callers and protocols.
 

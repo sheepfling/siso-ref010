@@ -113,5 +113,8 @@ def test_builder_writes_a_model_validated_index(tmp_path: Path, monkeypatch: pyt
     _write_current_pack(tmp_path, b"<ebv title='SISO-REF-010-v1' date='2026-01-01' />")
     monkeypatch.setattr(pack_builder, "DATA", tmp_path)
 
-    assert build(preset=0) == (1, (tmp_path / "editions.xz").stat().st_size)
+    summary = build(preset=0)
+    assert summary == (1, (tmp_path / "editions.xz").stat().st_size)
+    assert summary.editions == 1
+    assert summary.size_bytes == (tmp_path / "editions.xz").stat().st_size
     assert pack_is_current(tmp_path)

@@ -89,7 +89,7 @@ class _RangePosting:
     record_id: int
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class _CachedQuery:
     standard: EntityTypeStandard
     request: EntityQueryRequest
@@ -217,7 +217,9 @@ class MappingEntityQueryBackend:
             page = self._scan(inspector, request)
             # A bulk export can span the entire edition. Release it with the caller.
             self._last_query = (
-                _CachedQuery(inspector.standard, request, page) if request.limit is not None else None
+                _CachedQuery(standard=inspector.standard, request=request, page=page)
+                if request.limit is not None
+                else None
             )
             return page
         candidate_ids: set[int] | None = None
