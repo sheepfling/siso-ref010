@@ -24,7 +24,6 @@ __all__ = [
 _DATA_DIR: Final = "data/standards"
 _INDEX_FILE: Final = "index.json"
 _PACK_FILE: Final = "editions.xz"
-_FORMAT: Final = "siso-ref010-snapshot-pack-1"
 _DIGEST_PATTERN: Final = r"^[0-9a-f]{64}$"
 
 

@@ -10,6 +10,8 @@ module. A type used by several modules needs only one supported public path.
 | What you need to annotate | Supported import |
 | --- | --- |
 | Lookup inputs and batch errors | `from siso_ref010 import EntityInput, EntityLookupError` |
+| Signed and unsigned packed keys | `from siso_ref010 import EntityKey` |
+| Pack index and edition records | `from siso_ref010.snapshots import SnapshotIndex, SnapshotEdition` |
 | Files accepted by the XML loaders | `from siso_ref010.parsing import PathInput` |
 | A source you implement | `from siso_ref010.sources import StandardSource` |
 | A query backend you implement | `from siso_ref010.query_backend import EntityQueryBackend` |

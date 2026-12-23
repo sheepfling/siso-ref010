@@ -17,8 +17,8 @@ from ._references import referenced_tables
 from ._version import __version__
 from .errors import SisoRef010TypeError, SisoRef010ValueError
 from .models._fields import NAMES
-from .models._inputs import EntityInput, parse_entity_fields, typed_entity
-from .models.entity import EntityType, EntityTypePrefix
+from .models._inputs import parse_entity_fields, typed_entity
+from .models.entity import EntityInput, EntityType, EntityTypePrefix
 from .models.standard import (
     Attributes,
     ChangeRequest,

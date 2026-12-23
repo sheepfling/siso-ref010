@@ -8,14 +8,15 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from tools.siso_ref010.standard_metadata import ProvenanceRegistry, StandardPackIndex
+from siso_ref010.snapshots import SnapshotIndex
+from tools.siso_ref010.standard_metadata import ProvenanceRegistry
 
 STANDARDS = Path("src/siso_ref010/data/standards")
 
 
 def test_checked_in_provenance_and_pack_index_validate_as_typed_models() -> None:
     provenance = ProvenanceRegistry.model_validate_json((STANDARDS / "PROVENANCE.json").read_bytes())
-    index = StandardPackIndex.model_validate_json((STANDARDS / "index.json").read_bytes())
+    index = SnapshotIndex.model_validate_json((STANDARDS / "index.json").read_bytes())
 
     assert provenance.registry_schema == 2
     assert len(provenance.entries) == len(index.editions) == 18
@@ -37,7 +38,7 @@ def test_provenance_model_rejects_invalid_json_shapes(payload: bytes) -> None:
 
 def test_pack_index_rejects_wrong_schema_and_duplicate_editions() -> None:
     with pytest.raises(ValidationError):
-        StandardPackIndex.model_validate_json(b'{"format": "unknown"}')
+        SnapshotIndex.model_validate_json(b'{"format": "unknown"}')
 
     edition = {
         "version": 1,
@@ -57,5 +58,5 @@ def test_pack_index_rejects_wrong_schema_and_duplicate_editions() -> None:
         "pack_sha256": "1" * 64,
         "editions": [edition, edition],
     }
-    with pytest.raises(ValidationError, match="edition versions must be unique"):
-        StandardPackIndex.model_validate_json(json.dumps(payload))
+    with pytest.raises(ValidationError, match="edition versions are duplicated"):
+        SnapshotIndex.model_validate_json(json.dumps(payload))

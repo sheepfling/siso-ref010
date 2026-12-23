@@ -88,11 +88,10 @@ def _check_version(version: int, entry: ProvenanceEntry) -> None:
     standard = EntityTypeXmlParser.from_file(path)
     catalog = ReferenceCatalog(standard)
     api = SisoRef010API.bundled(version)
-    edition_date = standard.date.isoformat() if standard.date is not None else ""
-    if standard.title != entry.title or edition_date != entry.edition_date:
+    if standard.title != entry.title or standard.date != entry.edition_date:
         raise ValueError(f"{path.name}: embedded edition metadata disagrees with provenance")
     info = api.info()
-    if info.data_version != standard.title or info.data_date != edition_date:
+    if info.data_version != standard.title or info.data_date != entry.edition_date.isoformat():
         raise ValueError(f"{path.name}: API info does not reflect the selected edition")
     if (
         info.counts.countries != catalog.country_count
@@ -145,7 +144,7 @@ def _check_version(version: int, entry: ProvenanceEntry) -> None:
         entity
     ) or description.qualified_description != catalog.get_description_of(entity, True):
         raise ValueError(f"{path.name}: describe query disagrees with catalog projection")
-    print(f"OK v{version} {edition_date}: choices={queried} search/describe=OK")
+    print(f"OK v{version} {entry.edition_date}: choices={queried} search/describe=OK")
 
 
 def _check_artifacts(artifacts: list[ProvenanceArtifact]) -> None:

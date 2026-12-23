@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -31,14 +32,18 @@ def package_readme() -> str:
 def prepare_standards_pack() -> None:
     """Pack tracked source XMLs or validate the pack already stored in an sdist."""
     if tuple(DATA.glob("v*.xml")):
+        # The isolated build needs the checkout's snapshot models before the wheel exists.
+        env = os.environ.copy()
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(Path("src").resolve()), env.get("PYTHONPATH"))))
         current = subprocess.run(
             [sys.executable, "-m", "tools.siso_ref010.build_standards_pack", "--check"],
+            env=env,
             capture_output=True,
             text=True,
         )
         if current.returncode == 0:
             return
-        subprocess.run([sys.executable, "-m", "tools.siso_ref010.build_standards_pack"], check=True)
+        subprocess.run([sys.executable, "-m", "tools.siso_ref010.build_standards_pack"], check=True, env=env)
         return
 
     try:

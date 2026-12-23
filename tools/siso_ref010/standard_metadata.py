@@ -1,7 +1,8 @@
-"""Typed validation models for checked-in edition manifests and pack indexes."""
+"""Validate the provenance of the source editions used to build the pack."""
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Annotated, ClassVar, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
@@ -48,7 +49,7 @@ class ProvenanceEntry(StrictModel):
     sha256: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{64}$")]
     git_blob_sha1: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{40}$")]
     title: Annotated[StrictStr, Field(min_length=1)]
-    edition_date: Annotated[StrictStr, Field(min_length=1)]
+    edition_date: date
     release: StrictStr
     schema_namespace: Annotated[StrictStr, Field(min_length=1)]
     elements: Annotated[StrictInt, Field(ge=0)]
@@ -96,34 +97,4 @@ class ProvenanceRegistry(StrictModel):
         versions = {entry.version for entry in self.entries}
         if len(versions) != len(self.entries):
             raise ValueError("Provenance edition versions must be unique")
-        return self
-
-
-class PackedEdition(StrictModel):
-    version: Annotated[StrictInt, Field(ge=1)]
-    date: Annotated[StrictStr, Field(min_length=1)]
-    sha256: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{64}$")]
-    size: Annotated[StrictInt, Field(ge=0)]
-    offset: Annotated[StrictInt, Field(ge=0)]
-    title: Annotated[StrictStr, Field(min_length=1)]
-    source_file: Annotated[StrictStr, Field(min_length=1)]
-
-
-class StandardPackIndex(StrictModel):
-    format: Literal["siso-ref010-snapshot-pack-1"]
-    latest_version: Annotated[StrictInt, Field(ge=1)]
-    verified_scope: Annotated[StrictStr, Field(min_length=1)]
-    raw_size: Annotated[StrictInt, Field(ge=0)]
-    pack_size: Annotated[StrictInt, Field(ge=0)]
-    pack_sha256: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{64}$")]
-    editions: list[PackedEdition]
-
-    @model_validator(mode="after")
-    def edition_layout_is_consistent(self) -> Self:
-        if not self.editions:
-            raise ValueError("Pack index must contain at least one edition")
-        if self.latest_version != self.editions[0].version:
-            raise ValueError("Pack index latest_version must identify its first edition")
-        if len({edition.version for edition in self.editions}) != len(self.editions):
-            raise ValueError("Pack index edition versions must be unique")
         return self

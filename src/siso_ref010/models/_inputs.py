@@ -1,13 +1,10 @@
 """Shared input rules for complete DIS entities and contiguous prefixes."""
 
 from collections.abc import Sequence
-from typing import TypeAlias
 
 from ..errors import SisoRef010TypeError, SisoRef010ValueError
 from ._fields import NAMES, decimal_fields
-from .entity import EntityType, EntityTypePrefix
-
-EntityInput: TypeAlias = EntityType | EntityTypePrefix | Sequence[int] | str
+from .entity import EntityInput, EntityType, EntityTypePrefix
 
 
 def is_field_sequence(value: object) -> bool:

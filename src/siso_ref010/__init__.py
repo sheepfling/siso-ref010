@@ -6,16 +6,14 @@ from .api import (
     BundledStandards,
     Collection,
     EntityDescription,
-    EntityInput,
     EntityLookupError,
-    EntityResolution,
-    ResolutionStatus,
     SearchHit,
     SisoRef010API,
     decode_key,
     encode_entity,
 )
 from .errors import SisoRef010Error, SisoRef010IndexError, SisoRef010TypeError, SisoRef010ValueError
+from .inspection import EntityResolution, ResolutionStatus
 from .models.codes import (
     CategoryCode,
     CountryCode,
@@ -27,7 +25,7 @@ from .models.codes import (
     SpecificCode,
     SubcategoryCode,
 )
-from .models.entity import EntityType, EntityTypePrefix
+from .models.entity import EntityInput, EntityType, EntityTypePrefix
 
 __all__ = [
     "BundledEdition",

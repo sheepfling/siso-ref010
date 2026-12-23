@@ -9,18 +9,18 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator
 from datetime import date as Date
 from enum import StrEnum
+from functools import lru_cache
 from itertools import islice
+from pathlib import Path
 from typing import Annotated, ClassVar, Final, Literal, NamedTuple, Self, cast, overload
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from . import comparison
-from ._descriptions import DescriptionData, EntityLookupError, description_lookup, stream
-from ._paths import normalize_path
+from ._catalog import ReferenceCatalog
 from ._version import __version__
-from .catalog import ReferenceCatalog
 from .comparison import ComparisonScope, EditionDiff, ValueHistory
-from .errors import SisoRef010TypeError, SisoRef010ValueError
+from .errors import SisoRef010Error, SisoRef010TypeError, SisoRef010ValueError
 from .inspection import (
     EditionInspector,
     EditionValue,
@@ -32,9 +32,9 @@ from .inspection import (
     ResolutionStatus,
 )
 from .models._fields import LIMITS, NAMES
-from .models._inputs import EntityInput, complete_entity, is_field_sequence, parse_entity_fields, typed_entity
-from .models.codes import EntityFieldCode, KindCode
-from .models.entity import EntityFields, EntityType, EntityTypePrefix
+from .models._inputs import complete_entity, is_field_sequence, parse_entity_fields, typed_entity
+from .models.codes import EntityFieldCode, EntityKey, KindCode
+from .models.entity import EntityFields, EntityInput, EntityType, EntityTypePrefix
 from .parsing import PathInput
 from .query_backend import (
     EntityQueryBackend,
@@ -94,12 +94,12 @@ class EntityEncoding(_ResultModel):
     ]
 
     @property
-    def key(self) -> int:
+    def key(self) -> EntityKey:
         """Packed 64-bit key interpreted as a signed integer."""
         return self.entity.to_key()
 
     @property
-    def unsigned_key(self) -> int:
+    def unsigned_key(self) -> EntityKey:
         """Packed 64-bit key interpreted as an unsigned integer."""
         return self.entity.to_key(signed=False)
 
@@ -179,6 +179,46 @@ class EntityDescription(EntityEncoding):
     def is_exact(self) -> bool:
         """True only when every field resolved, including any explicit zero rows."""
         return self.status is ResolutionStatus.EXACT
+
+
+class EntityLookupError(_ResultModel):
+    """One failed lookup in an ordered batch. Indexes start at zero."""
+
+    index: Annotated[int, Field(description="Zero-based position of the failing input in the batch.")]
+    code: Annotated[str, Field(description="Machine-readable identifier for this diagnostic.")]
+    message: Annotated[str, Field(description="Human-readable description of the lookup failure.")]
+    context: Annotated[
+        dict[str, object], Field(description="Additional diagnostic values supplied by the failed lookup.")
+    ] = Field(default_factory=dict)
+
+
+def _description_lookup(
+    catalog: ReferenceCatalog, inspector: EditionInspector | None
+) -> Callable[[EntityFields], EntityDescription]:
+    """Bound the working set. Never retain caller models or share result bookkeeping."""
+
+    @lru_cache(maxsize=512)
+    def lookup(fields: EntityFields) -> EntityDescription:
+        # Keep caller subclasses and their state out of the cache.
+        item = EntityType(*fields)
+        description = catalog.get_description_of(item)
+        labels = catalog.qualified_labels(item)
+        resolution = inspector.resolve_entity(item) if inspector is not None else None
+        return EntityDescription(
+            entity=item,
+            description=description,
+            qualified_description=labels.legacy,
+            display_description=labels.display,
+            country_name=catalog.get_country_name(item.country),
+            kind_name=catalog.get_kind_name(item.kind),
+            domain_name=catalog.get_domain_name(item),
+            status=resolution.status if resolution else ResolutionStatus.UNKNOWN,
+            matched_depth=resolution.matched_depth if resolution else 0,
+            unspecified_components=resolution.unspecified_components if resolution else (),
+            unresolved_components=resolution.unresolved_components if resolution else NAMES,
+        )
+
+    return lookup
 
 
 class SearchHit(_ResultModel):
@@ -464,7 +504,7 @@ class SisoRef010API:
         self._edition_number = default_version
         self._inspector: EditionInspector | None = None
         self._description_source = self._catalog.data
-        self._lookup: Callable[[EntityFields], DescriptionData] | None = None
+        self._lookup: Callable[[EntityFields], EntityDescription] | None = None
         self._query_backend = query_backend if query_backend is not None else MappingEntityQueryBackend()
 
     @classmethod
@@ -519,7 +559,7 @@ class SisoRef010API:
         query_backend: EntityQueryBackend | None = None,
     ) -> Self:
         """Build a catalog from a local XML file and optionally supply a query backend."""
-        source = normalize_path(path)
+        source = Path(path)
         result = cls(ReferenceCatalog.from_xml(source), query_backend=query_backend)
         result._source = str(source)
         return result
@@ -625,11 +665,12 @@ class SisoRef010API:
         """Describe a complete entity supplied as a model, a sequence of seven integers or dotted text."""
         item = complete_entity(entity)
         if self._lookup is None or self._description_source is not self._catalog.data:
-            self._lookup = description_lookup(
+            self._lookup = _description_lookup(
                 self._catalog, self.inspector if self._catalog.standard else None
             )
             self._description_source = self._catalog.data
-        return EntityDescription(entity=item, **self._lookup(item.as_tuple()))
+        # Each result owns its field tracking and keeps the caller's validated entity.
+        return self._lookup(item.as_tuple()).model_copy(update={"entity": item})
 
     def describe_exact(self, entity: EntityInput) -> EntityDescription:
         """Require a complete resolution. Unknown and unspecified suffixes never fall back."""
@@ -724,7 +765,25 @@ class SisoRef010API:
         errors: Literal["raise", "collect"] = "raise",
     ) -> Iterator[EntityDescription | EntityLookupError]:
         """Yield one result per input, raising or retaining indexed lookup errors."""
-        return stream(self.describe_exact if exact else self.describe, entities, errors)
+        describe = self.describe_exact if exact else self.describe
+        if errors not in ("raise", "collect"):
+            raise SisoRef010ValueError('errors must be "raise" or "collect"', code="invalid_batch_errors")
+        if isinstance(entities, (str, bytes, bytearray, memoryview, EntityType, EntityTypePrefix)):
+            raise SisoRef010TypeError(
+                "Pass an iterable of entity codes, or use describe() for one entity.",
+                code="invalid_batch_input",
+            )
+        for index, entity in enumerate(entities):
+            try:
+                result = describe(entity)
+            except SisoRef010Error as exc:
+                if errors == "raise":
+                    raise type(exc)(str(exc), code=exc.code, context={**exc.context, "index": index}) from exc
+                yield EntityLookupError(
+                    index=index, code=exc.code, message=str(exc), context=dict(exc.context)
+                )
+            else:
+                yield result
 
     def describe_key(self, key: int) -> EntityDescription:
         """Describe a signed or unsigned packed 64-bit Entity Type key."""

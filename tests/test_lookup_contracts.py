@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import sys
+import weakref
 from collections.abc import Iterator
 from io import StringIO
 from typing import cast
@@ -132,6 +134,26 @@ def test_stream_is_lazy_and_independent(api: SisoRef010API) -> None:
     first, second = api.describe_many([EXACT, EXACT])
     assert first.model_fields_set is not second.model_fields_set
     assert first.entity.model_fields_set is not second.entity.model_fields_set
+
+
+def test_cached_description_preserves_each_callers_entity() -> None:
+    class CustomEntity(EntityType):
+        pass
+
+    api = SisoRef010API(ReferenceCatalog())
+    original = CustomEntity.from_string("1.2.225.1.3.3.4")
+    reference = weakref.ref(original)
+    first = api.describe(original)
+    assert first.entity is original
+    first.model_fields_set.clear()
+    other = EntityType(*original.as_tuple())
+    second = api.describe(other)
+    assert second.entity is other
+    assert "entity" in second.model_fields_set
+
+    del first, original
+    gc.collect()
+    assert reference() is None
 
 
 def test_walk_without_rebuilding_codes(api: SisoRef010API) -> None:

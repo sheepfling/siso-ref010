@@ -8,9 +8,8 @@ import pytest
 
 import siso_ref010.snapshots as snapshots
 from siso_ref010 import CountryCode, EntityTypePrefix, SisoRef010API, SisoRef010ValueError
+from siso_ref010._catalog import _BUNDLED_CATALOG_DATA_CACHE, _BUNDLED_CATALOG_DATA_CACHE_LOCK
 from siso_ref010.catalog import (
-    _BUNDLED_CATALOG_DATA_CACHE,
-    _BUNDLED_CATALOG_DATA_CACHE_LOCK,
     BUNDLED_STANDARD_VERSIONS,
     ReferenceCatalog,
 )

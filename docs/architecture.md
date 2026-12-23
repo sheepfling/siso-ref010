@@ -23,23 +23,24 @@ flowchart LR
   edition's XML bytes on demand.
 - `models/standard.py` defines immutable Pydantic models for the source XML.
 - `parsing/xml.py` converts XML into an `EntityTypeStandard` and reports source errors.
-- `_paths.py` privately normalizes file inputs for parser and catalog methods.
+  Its `PathInput` alias is shared by the file loaders and exported from `parsing`.
 - `projection.py` contains the transformations from a standard to lookup indexes.
   `build_catalog_data()` returns a frozen `CatalogData` with read-only mappings
   and typed `CatalogChild` records keyed by entity prefix.
-- `catalog.py` provides lookup operations over `CatalogData`. It caches child
-  mappings for stored prefixes and indexes duplicate root labels on demand.
+- `_catalog.py` implements `ReferenceCatalog` over the immutable `CatalogData`
+  projection. `catalog.py` exports the catalog API and reads the bundled
+  versions from the index. Building the index only needs `snapshots.py`
+  and must work without those constants.
 - `models/_fields.py` defines the wire order, widths and decimal syntax.
   `models/_inputs.py` normalizes complete codes and contiguous prefixes.
 - `models/entity.py` defines the seven-field DIS `EntityType` and its key,
-  string, and byte representations.
+  string, and byte representations. It owns `EntityInput` for lookup calls.
 - `models/codes.py` defines nominal integer types so kind, country, domain, and
   hierarchy-code mappings remain distinct to static type checkers.
 - `api.py` combines catalog operations into immutable Pydantic results.
-  `_descriptions.py` handles per-edition description caching and stream errors.
-  Each API holds at most 512 recent description summaries keyed by numeric
-  fields. It creates fresh results and replaces the cache on the next lookup
-  after a catalog rebuild.
+  Each API caches up to 512 `EntityDescription` results by numeric fields.
+  A lookup returns a fresh result with the caller's entity and independent
+  field tracking. The first lookup after a catalog rebuild replaces the cache.
 - `query_backend.py` defines the swappable source-record query contract and the
   default in-memory implementation with per-field postings and range indexes.
 - `inspection.py` queries the preserved edition source model for table, row,

@@ -10,7 +10,7 @@ import struct
 from collections.abc import Iterable, Mapping, Sequence
 from enum import IntEnum
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final, NamedTuple, NoReturn, Self, TypedDict, Unpack, cast
+from typing import Annotated, ClassVar, Final, NamedTuple, NoReturn, Self, TypeAlias, TypedDict, Unpack, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -31,6 +31,7 @@ from .codes import (
 __all__ = [
     "EntityDomain",
     "EntityFields",
+    "EntityInput",
     "EntityKind",
     "EntityPrefixFields",
     "EntityPrefixValues",
@@ -503,6 +504,9 @@ class EntityTypePrefix(BaseModel):
                 context={"index": values.index(None), "value": None},
             )
         return cls(**dict(zip(NAMES, values, strict=False)))
+
+
+EntityInput: TypeAlias = EntityType | EntityTypePrefix | Sequence[int] | str
 
 
 def _raise_entity_validation_error(error: ValidationError) -> NoReturn:

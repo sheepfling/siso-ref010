@@ -9,8 +9,8 @@ from typing import Annotated, ClassVar, Literal, Self, TypeAlias, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ._catalog import ReferenceCatalog
 from ._version import __version__
-from .catalog import ReferenceCatalog
 from .errors import SisoRef010ValueError
 from .inspection import (
     EditionInspector,
@@ -20,8 +20,8 @@ from .inspection import (
     EnumerationValueStatus,
     ResolutionStatus,
 )
-from .models._inputs import EntityInput, complete_entity, parse_entity_fields
-from .models.entity import EntityType
+from .models._inputs import complete_entity, parse_entity_fields
+from .models.entity import EntityInput, EntityType
 from .models.standard import Attributes, EntityTypeStandard, Metadata, TableAnnotation
 from .parsing.xml import EntityTypeXmlParser
 from .sources import BUNDLED_STANDARD_SOURCE, StandardSource
