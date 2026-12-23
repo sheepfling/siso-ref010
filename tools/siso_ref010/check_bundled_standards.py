@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -12,6 +14,7 @@ from siso_ref010.catalog import BUNDLED_STANDARD_VERSIONS, ReferenceCatalog
 from siso_ref010.models.codes import KindCode
 from siso_ref010.models.entity import EntityType
 from siso_ref010.parsing import EntityTypeXmlParser
+from siso_ref010.projection import CatalogChild
 from siso_ref010.snapshots import read_snapshot_bytes
 from tools.siso_ref010.standard_metadata import ProvenanceArtifact, ProvenanceEntry, ProvenanceRegistry
 
@@ -31,36 +34,40 @@ def _check_checksum_manifest(entries: dict[int, ProvenanceEntry]) -> None:
         raise SystemExit("SHA256SUMS.txt disagrees with PROVENANCE.json")
 
 
-def _prefixes(catalog: ReferenceCatalog, collection: Collection) -> tuple[EntityTypePrefix | None, ...]:
+def _prefixes(catalog: ReferenceCatalog, collection: Collection) -> Iterator[EntityTypePrefix | None]:
     if collection in {Collection.COUNTRIES, Collection.KINDS}:
-        return (None,)
-    if collection is Collection.DOMAINS:
-        kinds = tuple(dict.fromkeys(kind for kind, _ in catalog.data.domains))
-        return tuple(EntityTypePrefix(kind=kind) for kind in kinds) or (EntityTypePrefix(kind=KindCode(0)),)
-
-    parent_count = collection.parent_count
-    parents = tuple(prefix for prefix in catalog.data.children_by_prefix if len(prefix) == parent_count)
-    if not parents:
-        parents = ((0,) * parent_count,)
-    return tuple(EntityTypePrefix.from_values(tuple(int(value) for value in prefix)) for prefix in parents)
+        yield None
+    elif collection is Collection.DOMAINS:
+        kinds = dict.fromkeys(kind for kind, _ in catalog.data.domains)
+        for kind in kinds or (KindCode(0),):
+            yield EntityTypePrefix(kind=kind)
+    else:
+        depth = collection.parent_count
+        found = False
+        for prefix in catalog.data.children_by_prefix:
+            if len(prefix) == depth:
+                found = True
+                yield EntityTypePrefix.from_values(prefix)
+        if not found:
+            yield EntityTypePrefix.from_values((0,) * depth)
 
 
 def _expected_choices(
     catalog: ReferenceCatalog,
     collection: Collection,
     prefix: EntityTypePrefix | None,
-) -> tuple[tuple[int, str], ...]:
-    entity = prefix.to_entity() if prefix is not None else EntityType(0, 0, 0, 0, 0, 0, 0)
+) -> tuple[CatalogChild, ...]:
     match collection:
         case Collection.COUNTRIES:
             rows = catalog.get_country_choices()
         case Collection.KINDS:
             rows = catalog.get_kind_choices()
         case Collection.DOMAINS:
-            rows = catalog.get_domain_choices(entity.kind)
+            assert prefix is not None and prefix.kind is not None
+            rows = catalog.get_domain_choices(prefix.kind)
         case Collection.CATEGORIES | Collection.SUBCATEGORIES | Collection.SPECIFICS | Collection.EXTRAS:
             rows = catalog.get_choice_rows(prefix.values if prefix is not None else ())
-    return tuple((int(row.value), row.description) for row in rows)
+    return rows
 
 
 def _check_version(version: int, entry: ProvenanceEntry) -> None:
@@ -103,16 +110,13 @@ def _check_version(version: int, entry: ProvenanceEntry) -> None:
         for prefix in _prefixes(catalog, collection):
             choices = api.choices(collection, prefix)
             expected = _expected_choices(catalog, collection, prefix)
-            counts: dict[int, int] = {}
-            for value, _description in expected:
-                counts[value] = counts.get(value, 0) + 1
-            expected_with_ambiguity = tuple(
-                (value, description, counts[value] > 1) for value, description in expected
-            )
-            actual = tuple(
-                (int(choice.value), choice.description, choice.ambiguous) for choice in choices.items
-            )
-            if actual != expected_with_ambiguity:
+            counts = Counter(row.value for row in expected)
+            if len(choices.items) != len(expected) or any(
+                choice.value != row.value
+                or choice.description != row.description
+                or choice.ambiguous != (counts[row.value] > 1)
+                for choice, row in zip(choices.items, expected, strict=True)
+            ):
                 raise ValueError(
                     f"{path.name}: {collection.value} query disagrees with catalog projection "
                     f"for prefix {prefix!r}"

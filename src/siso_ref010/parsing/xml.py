@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from codecs import BOM_UTF8
 from dataclasses import dataclass, field
 from hashlib import sha256
 from io import TextIOBase
@@ -93,8 +94,8 @@ class _ModelBuilder:
         return SourceInfo.model_validate(
             {
                 "attributes": tuple(element.attrib.items()),
-                "metadata": tuple(metadata),
-                "change_requests": tuple(requests),
+                "metadata": metadata,
+                "change_requests": requests,
             }
         )
 
@@ -276,7 +277,7 @@ class EntityTypeXmlParser:
         entity_table = projection.entity_table()
         builder = projection.builder
         try:
-            standard = EntityTypeStandard.model_validate(
+            return EntityTypeStandard.model_validate(
                 {
                     "source": builder.source_info(root),
                     "date": root.get("date") or None,
@@ -295,10 +296,8 @@ class EntityTypeXmlParser:
                     else None,
                     "entity_types": (entity_table.entity_types() if entity_table is not None else ()),
                     "xml_parse_succeeded": True,
+                    "source_sha256": sha256(xml_string.encode("utf-8")).hexdigest(),
                 }
-            )
-            return standard.model_copy(
-                update={"source_sha256": sha256(xml_string.encode("utf-8")).hexdigest()}
             )
         except ValidationError as exc:
             details = tuple(
@@ -330,4 +329,7 @@ class EntityTypeXmlParser:
         """
         payload = xml_bytes if isinstance(xml_bytes, bytes) else memoryview(xml_bytes).tobytes()
         standard = cls.from_string(payload.decode("utf-8-sig"))
-        return standard.model_copy(update={"source_sha256": sha256(payload).hexdigest()})
+        # UTF-8 round-trips exactly except for the signature stripped by the decoder.
+        if payload.startswith(BOM_UTF8):
+            return standard.model_copy(update={"source_sha256": sha256(payload).hexdigest()})
+        return standard

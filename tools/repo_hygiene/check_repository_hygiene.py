@@ -289,7 +289,7 @@ def _tracked_paths() -> tuple[str, ...]:
     return tuple(path for item in result.stdout.split(b"\0") if (path := item.decode("utf-8")))
 
 
-def scan_repository() -> tuple[Finding, ...]:
+def scan_repository() -> list[Finding]:
     tracked = _tracked_paths()
     findings: list[Finding] = []
     for path in tracked:
@@ -360,7 +360,8 @@ def scan_repository() -> tuple[Finding, ...]:
                     "This tracked file matches a Git ignore rule; review whether it is generated data.",
                 )
             )
-    return tuple(sorted(findings, key=lambda finding: (finding.path, finding.line, finding.rule_id)))
+    findings.sort(key=lambda finding: (finding.path, finding.line, finding.rule_id))
+    return findings
 
 
 def _load_baseline() -> RepositoryHygieneBaseline:
@@ -392,12 +393,11 @@ def main(argv: list[str] | None = None) -> int:
 
     findings_by_fingerprint = {finding.fingerprint: finding for finding in findings}
     baseline_by_fingerprint = {record.fingerprint: record for record in baseline.acknowledged}
-    acknowledged = tuple(sorted(set(findings_by_fingerprint) & set(baseline_by_fingerprint)))
-    stale = tuple(sorted(set(baseline_by_fingerprint) - set(findings_by_fingerprint)))
-    new_errors = tuple(
-        finding
+    acknowledged = sorted(findings_by_fingerprint.keys() & baseline_by_fingerprint.keys())
+    stale = sorted(baseline_by_fingerprint.keys() - findings_by_fingerprint.keys())
+    new_errors = any(
+        finding.severity == "error" and finding.fingerprint not in baseline_by_fingerprint
         for finding in findings
-        if finding.severity == "error" and finding.fingerprint not in baseline_by_fingerprint
     )
     if args.format == "json":
         print(

@@ -11,7 +11,7 @@ import struct
 from collections.abc import Iterable, Mapping, Sequence
 from enum import IntEnum
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final, NoReturn, Self, TypedDict, Unpack
+from typing import Annotated, ClassVar, Final, NamedTuple, NoReturn, Self, TypedDict, Unpack
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -30,8 +30,10 @@ from .codes import (
 
 __all__ = [
     "EntityDomain",
+    "EntityFields",
     "EntityKind",
     "EntityPrefixFields",
+    "EntityPrefixValues",
     "EntityType",
     "EntityTypePrefix",
     "create_entity_domain_from_number",
@@ -183,7 +185,9 @@ def create_key(
     Field-specific widths are enforced before packing. No floats, strings or
     booleans are implicitly coerced. Pass ``signed=False`` for an unsigned key.
     """
-    return _pack_key((kind, domain, country, category, subcategory, specific, extra), signed=signed)
+    return _pack_key(
+        EntityFields(kind, domain, country, category, subcategory, specific, extra), signed=signed
+    )
 
 
 def _pack_key(values: Iterable[int], *, signed: bool = True) -> EntityKey:
@@ -209,6 +213,30 @@ def _pack_key(values: Iterable[int], *, signed: bool = True) -> EntityKey:
             )
         key |= value << shift
     return EntityKey(key - (1 << 64) if signed and key >= (1 << 63) else key)
+
+
+class EntityFields(NamedTuple):
+    """The seven codes of a complete entity, in DIS wire order."""
+
+    kind: KindCode
+    domain: DomainCode
+    country: CountryCode
+    category: CategoryCode
+    subcategory: SubcategoryCode
+    specific: SpecificCode
+    extra: ExtraCode
+
+
+class EntityPrefixValues(NamedTuple):
+    """The seven DIS positions, retaining None for each omitted trailing field."""
+
+    kind: KindCode | None
+    domain: DomainCode | None
+    country: CountryCode | None
+    category: CategoryCode | None
+    subcategory: SubcategoryCode | None
+    specific: SpecificCode | None
+    extra: ExtraCode | None
 
 
 class EntityType(BaseModel):
@@ -266,9 +294,9 @@ class EntityType(BaseModel):
         except ValidationError as exc:
             _raise_entity_validation_error(exc)
 
-    def as_tuple(self) -> tuple[EntityFieldCode, ...]:
+    def as_tuple(self) -> EntityFields:
         """Return the seven numeric fields in DIS wire order."""
-        return (
+        return EntityFields(
             self.kind,
             self.domain,
             self.country,
@@ -409,9 +437,9 @@ class EntityTypePrefix(BaseModel):
                 raise ValueError("entity prefix fields must be contiguous from kind")
         return self
 
-    def as_tuple(self) -> tuple[EntityFieldCode | None, ...]:
+    def as_tuple(self) -> EntityPrefixValues:
         """Return all seven positions with None for omitted fields."""
-        return (
+        return EntityPrefixValues(
             self.kind,
             self.domain,
             self.country,
@@ -433,7 +461,8 @@ class EntityTypePrefix(BaseModel):
 
     def to_entity(self) -> EntityType:
         """Complete the entity by filling omitted trailing fields with zeros."""
-        return EntityType(*self.values, *((0,) * (7 - self.depth)))
+        values = self.values
+        return EntityType(*values, *((0,) * (7 - len(values))))
 
     @classmethod
     def from_values(cls, values: Sequence[int]) -> Self:

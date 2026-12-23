@@ -11,7 +11,7 @@ from collections.abc import Iterable, Iterator
 from datetime import date as Date
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final, cast
+from typing import Annotated, ClassVar, Final, NamedTuple, cast
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
@@ -50,6 +50,7 @@ __all__ = [
     "Choice",
     "Choices",
     "Collection",
+    "EditionAPI",
     "EntityDescription",
     "EntityEncoding",
     "EntityExplanation",
@@ -383,6 +384,13 @@ def _validated_prefix(value: object) -> EntityTypePrefix | None:
     )
 
 
+class EditionAPI(NamedTuple):
+    """One requested edition and its loaded API, in iteration order."""
+
+    version: int
+    api: SisoRef010API
+
+
 class SisoRef010API:
     """High-level typed API. Construct with no argument for the bundled snapshot.
 
@@ -490,12 +498,12 @@ class SisoRef010API:
         cls,
         source: StandardSource | None = None,
         versions: Iterable[int] | None = None,
-    ) -> Iterator[tuple[int, SisoRef010API]]:
-        """Yield APIs by version for the same query across multiple editions."""
+    ) -> Iterator[EditionAPI]:
+        """Load each edition on demand, in the order supplied by the caller."""
         selected_source = source if source is not None else BUNDLED_STANDARD_SOURCE
-        selected_versions = selected_source.versions if versions is None else tuple(versions)
+        selected_versions = selected_source.versions if versions is None else versions
         for version in selected_versions:
-            yield version, cls.from_source(selected_source, version)
+            yield EditionAPI(version, cls.from_source(selected_source, version))
 
     @classmethod
     def entity_history(
@@ -740,10 +748,21 @@ class SisoRef010API:
         match a nonzero country filter because the standard uses them as generic
         country entries.
         """
-        filters = (entity_kind, domain, country, category, subcategory, specific, extra)
+        request = EntityQueryRequest(
+            entity_kind=entity_kind,
+            domain=domain,
+            country=country,
+            category=category,
+            subcategory=subcategory,
+            specific=specific,
+            extra=extra,
+            text=text,
+            limit=limit,
+            offset=offset,
+        )
         maxima = (255, 255, 65535, 255, 255, 255, 255)
         names = ("entity_kind", "domain", "country", "category", "subcategory", "specific", "extra")
-        for name, value, maximum in zip(names, filters, maxima, strict=True):
+        for name, value, maximum in zip(names, request.fields, maxima, strict=True):
             if value is not None and (
                 isinstance(value, bool)
                 or not isinstance(cast(object, value), int)
@@ -778,21 +797,7 @@ class SisoRef010API:
 
         inspector = self.inspector
         standard = inspector.standard
-        page = self._query_backend.query(
-            inspector,
-            EntityQueryRequest(
-                entity_kind=entity_kind,
-                domain=domain,
-                country=country,
-                category=category,
-                subcategory=subcategory,
-                specific=specific,
-                extra=extra,
-                text=text,
-                limit=limit,
-                offset=offset,
-            ),
-        )
+        page = self._query_backend.query(inspector, request)
         return EntityQueryResults(
             title=standard.title,
             date=standard.date.isoformat() if standard.date is not None else "",

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
-from typing import Annotated, ClassVar, Literal, TypeAlias, get_args
+from dataclasses import dataclass
+from typing import Annotated, ClassVar, Literal, NamedTuple, TypeAlias, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -20,7 +21,7 @@ from .inspection import (
     ResolutionStatus,
 )
 from .models.entity import EntityType
-from .models.standard import EntityTypeStandard, TableAnnotation
+from .models.standard import Attributes, EntityTypeStandard, Metadata, TableAnnotation
 from .parsing.xml import EntityTypeXmlParser
 from .sources import BUNDLED_STANDARD_SOURCE, StandardSource
 
@@ -167,11 +168,11 @@ class ValueRecord(_ComparisonModel):
     retired: Annotated[bool | None, Field(description="Retirement flag when supplied by the source.")] = None
     footnote: Annotated[str | None, Field(description="Note attached to this source record.")] = None
     attributes: Annotated[
-        tuple[tuple[str, str], ...],
+        Attributes,
         Field(description="Name and value pairs preserved from the XML attributes."),
     ] = ()
     metadata: Annotated[
-        tuple[tuple[str, str], ...],
+        Metadata,
         Field(description="Supplementary metadata pairs retained from the source."),
     ] = ()
     change_requests: Annotated[
@@ -455,8 +456,7 @@ class EditionDiff(_ComparisonModel):
                 other=len(meaning_unassessed) - unassessed_additions - unassessed_relationships,
             ),
             review_preview=tuple(
-                _concise_change(change).model_copy(update={"record_before": None, "record_after": None})
-                for change in reviewable[:10]
+                _concise_change(change, include_records=False) for change in reviewable[:10]
             ),
         )
 
@@ -486,28 +486,30 @@ class EditionDiff(_ComparisonModel):
             raise ValueError("limit must be a positive integer")
         if type(offset) is not int or offset < 0:
             raise ValueError("offset must be a nonnegative integer")
-        for name, value, domain in (
-            ("priority", priority, ReviewPriority),
-            ("compatibility", compatibility, Compatibility),
-            ("scope", scope, RecordScope),
-            ("action", action, ChangeAction),
-            ("category", category, ChangeCategory),
-            ("identifier_resolution", identifier_resolution, Compatibility),
-            ("semantic_meaning", semantic_meaning, SemanticMeaning),
-            ("application_migration", application_migration, ApplicationMigration),
-        ):
-            if value is not None and value not in get_args(domain):
+
+        def check_filter(name: str, value: str | None, domain: object) -> None:
+            choices = get_args(domain)
+            if value is not None and value not in choices:
                 raise SisoRef010ValueError(
                     f"Unsupported review filter {name}={value!r}",
                     code="invalid_review_filter",
-                    context={"field": name, "value": value, "choices": get_args(domain)},
+                    context={"field": name, "value": value, "choices": choices},
                 )
+
+        check_filter("priority", priority, ReviewPriority)
+        check_filter("compatibility", compatibility, Compatibility)
+        check_filter("scope", scope, RecordScope)
+        check_filter("action", action, ChangeAction)
+        check_filter("category", category, ChangeCategory)
+        check_filter("identifier_resolution", identifier_resolution, Compatibility)
+        check_filter("semantic_meaning", semantic_meaning, SemanticMeaning)
+        check_filter("application_migration", application_migration, ApplicationMigration)
         rows = _rank_review_changes(
             self.changes,
             include_low_priority=priority == "low" or category is not None,
             include_no_priority=priority == "none",
         )
-        selected = tuple(
+        selected = [
             change
             for change in rows
             if (priority is None or change.review_priority == priority)
@@ -524,7 +526,7 @@ class EditionDiff(_ComparisonModel):
             and (scope is None or change.scope == scope)
             and (action is None or change.action == action)
             and (category is None or category in change.categories)
-        )
+        ]
         page = selected[offset : offset + limit]
         return ReviewQueuePage(
             report_type="review_queue",
@@ -548,10 +550,7 @@ class EditionDiff(_ComparisonModel):
 
     def concise(self) -> ConciseEditionDiff:
         """Return a consumer-facing projection without full before/after snapshots."""
-        changes_list: list[ConciseChange] = []
-        for change in self.changes:
-            changes_list.append(_concise_change(change))
-        changes = tuple(changes_list)
+        changes = tuple(_concise_change(change) for change in self.changes)
         return ConciseEditionDiff(
             report_type="concise",
             from_version=self.from_version,
@@ -847,8 +846,7 @@ def _rank_review_changes(
         value = record.value if record.value is not None else record.value_min
         return tuple(number for number in (record.table_uid, value, record.value_max) if number is not None)
 
-    return sorted(
-        rows,
+    rows.sort(
         key=lambda change: (
             rank_group(change),
             priority_rank[change.review_priority],
@@ -859,6 +857,7 @@ def _rank_review_changes(
             change.identifier,
         ),
     )
+    return rows
 
 
 def _omitted_low_priority_count(changes: Sequence[EditionChange]) -> int:
@@ -877,7 +876,7 @@ def _has_identifier_resolution_risk(change: EditionChange) -> bool:
     return change.assessment.identifier_resolution in {"breaking", "potentially_breaking"}
 
 
-def _concise_change(change: EditionChange) -> ConciseChange:
+def _concise_change(change: EditionChange, *, include_records: bool = True) -> ConciseChange:
     record = change.after or change.before
     if change.action in {"added", "removed"}:
         return ConciseChange(
@@ -899,12 +898,11 @@ def _concise_change(change: EditionChange) -> ConciseChange:
             path=record.path if record is not None else (),
             table_uid=record.table_uid if record is not None else None,
             value=record.value if record is not None else None,
-            record_before=_concise_record(change.before),
-            record_after=_concise_record(change.after),
+            record_before=_concise_record(change.before) if include_records else None,
+            record_after=_concise_record(change.after) if include_records else None,
             fields=(),
         )
-    fields = list(change.changed_fields)
-    fields = [name for name in fields if name != "attributes"]
+    fields = [name for name in change.changed_fields if name != "attributes"]
     if not change.changed_fields and record is not None:
         fields.extend(
             name
@@ -1038,7 +1036,7 @@ class HistoryPoint(_ComparisonModel):
     ] = None
     size: Annotated[int | None, Field(description="Declared table width in bits.")] = None
     attributes: Annotated[
-        tuple[tuple[str, str], ...],
+        Attributes,
         Field(description="Name and value pairs preserved from the XML attributes."),
     ] = ()
     candidates: Annotated[
@@ -1148,12 +1146,39 @@ def _optional_source_bool(value: str | None) -> bool | None:
     return None
 
 
-def _uuid_counts(records: Sequence[ValueRecord]) -> Counter[tuple[RecordScope, str]]:
-    counts: Counter[tuple[RecordScope, str]] = Counter()
-    for record in records:
-        if record.stable_id is not None:
-            counts[(record.scope, record.stable_id.casefold())] += 1
-    return counts
+class _ScopedUUID(NamedTuple):
+    scope: RecordScope
+    uuid: str
+
+
+@dataclass(frozen=True, slots=True)
+class _IdentityCounts:
+    uuids: Counter[_ScopedUUID]
+    codes: Counter[str]
+
+    @classmethod
+    def from_records(cls, records: Iterable[ValueRecord]) -> _IdentityCounts:
+        uuids: Counter[_ScopedUUID] = Counter()
+        codes: Counter[str] = Counter()
+        for record in records:
+            if record.stable_id is not None:
+                uuids[_ScopedUUID(record.scope, record.stable_id.casefold())] += 1
+            codes[_fallback_identity(record)] += 1
+        return cls(uuids, codes)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _RecordPair:
+    before: ValueRecord
+    after: ValueRecord
+    basis: Literal["uuid", "code"]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _MatchedRecords:
+    pairs: list[_RecordPair]
+    removed: list[ValueRecord]
+    added: list[ValueRecord]
 
 
 def _changed_fields(before: ValueRecord, after: ValueRecord) -> tuple[str, ...]:
@@ -1185,31 +1210,30 @@ def _changed_fields(before: ValueRecord, after: ValueRecord) -> tuple[str, ...]:
 
 
 def _match_records(
-    before: Sequence[ValueRecord], after: Sequence[ValueRecord]
-) -> tuple[list[tuple[ValueRecord, ValueRecord, IdentityMatch]], list[ValueRecord], list[ValueRecord]]:
+    before: Sequence[ValueRecord],
+    after: Sequence[ValueRecord],
+    *,
+    old_counts: _IdentityCounts,
+    new_counts: _IdentityCounts,
+) -> _MatchedRecords:
     """Match unique UUIDs first, then stable code paths for remaining records."""
-    before_ids = _uuid_counts(before)
-    after_ids = _uuid_counts(after)
-    before_codes = Counter(_fallback_identity(record) for record in before)
-    after_codes = Counter(_fallback_identity(record) for record in after)
-    after_by_uuid = {
-        (record.scope, record.stable_id.casefold()): index
-        for index, record in enumerate(after)
-        if record.stable_id is not None
-        and after_ids[(record.scope, record.stable_id.casefold())] == 1
-        and before_ids[(record.scope, record.stable_id.casefold())] == 1
-    }
+    after_by_uuid: dict[_ScopedUUID, int] = {}
+    for index, record in enumerate(after):
+        if record.stable_id is not None:
+            key = _ScopedUUID(record.scope, record.stable_id.casefold())
+            if new_counts.uuids[key] == 1 and old_counts.uuids[key] == 1:
+                after_by_uuid[key] = index
     used_before: set[int] = set()
     used_after: set[int] = set()
-    pairs: list[tuple[ValueRecord, ValueRecord, IdentityMatch]] = []
+    pairs: list[_RecordPair] = []
     for old_index, old in enumerate(before):
         stable_id = old.stable_id
         if stable_id is None:
             continue
-        stable_key = (old.scope, stable_id.casefold())
-        if before_ids[stable_key] == 1 and stable_key in after_by_uuid:
+        stable_key = _ScopedUUID(old.scope, stable_id.casefold())
+        if stable_key in after_by_uuid:
             new_index = after_by_uuid[stable_key]
-            pairs.append((old, after[new_index], "uuid"))
+            pairs.append(_RecordPair(before=old, after=after[new_index], basis="uuid"))
             used_before.add(old_index)
             used_after.add(new_index)
 
@@ -1222,34 +1246,32 @@ def _match_records(
             continue
         fallback = _fallback_identity(old)
         candidates = after_by_fallback.get(fallback, [])
-        if before_codes[fallback] == 1 and after_codes[fallback] == 1 and len(candidates) == 1:
+        if old_counts.codes[fallback] == 1 and new_counts.codes[fallback] == 1 and len(candidates) == 1:
             new_index = candidates[0]
-            pairs.append((old, after[new_index], "code"))
+            pairs.append(_RecordPair(before=old, after=after[new_index], basis="code"))
             used_before.add(old_index)
             used_after.add(new_index)
 
     removed = [record for index, record in enumerate(before) if index not in used_before]
     added = [record for index, record in enumerate(after) if index not in used_after]
-    return pairs, removed, added
+    return _MatchedRecords(pairs=pairs, removed=removed, added=added)
 
 
 def _record_changes(before: Sequence[ValueRecord], after: Sequence[ValueRecord]) -> list[EditionChange]:
-    pairs, removed, added = _match_records(before, after)
+    old_counts = _IdentityCounts.from_records(before)
+    new_counts = _IdentityCounts.from_records(after)
+    matches = _match_records(before, after, old_counts=old_counts, new_counts=new_counts)
     changes: list[EditionChange] = []
-    before_uuid_counts = _uuid_counts(before)
-    after_uuid_counts = _uuid_counts(after)
-    before_code_counts = Counter(_fallback_identity(record) for record in before)
-    after_code_counts = Counter(_fallback_identity(record) for record in after)
 
     def unmatched_identity(row: ValueRecord) -> IdentityMatch:
         stable_id = row.stable_id
         if stable_id is not None and (
-            before_uuid_counts[(row.scope, stable_id.casefold())] > 1
-            or after_uuid_counts[(row.scope, stable_id.casefold())] > 1
+            old_counts.uuids[_ScopedUUID(row.scope, stable_id.casefold())] > 1
+            or new_counts.uuids[_ScopedUUID(row.scope, stable_id.casefold())] > 1
         ):
             return "ambiguous_uuid"
         fallback = _fallback_identity(row)
-        if before_code_counts[fallback] > 1 or after_code_counts[fallback] > 1:
+        if old_counts.codes[fallback] > 1 or new_counts.codes[fallback] > 1:
             return "ambiguous_code"
         return "unmatched"
 
@@ -1257,16 +1279,16 @@ def _record_changes(before: Sequence[ValueRecord], after: Sequence[ValueRecord])
         diagnostics: set[IdentityDiagnosticCode] = set()
         stable_id = row.stable_id
         if stable_id is not None and (
-            before_uuid_counts[(row.scope, stable_id.casefold())] > 1
-            or after_uuid_counts[(row.scope, stable_id.casefold())] > 1
+            old_counts.uuids[_ScopedUUID(row.scope, stable_id.casefold())] > 1
+            or new_counts.uuids[_ScopedUUID(row.scope, stable_id.casefold())] > 1
         ):
             diagnostics.add("duplicate_uuid")
         fallback = _fallback_identity(row)
-        if before_code_counts[fallback] > 1 or after_code_counts[fallback] > 1:
+        if old_counts.codes[fallback] > 1 or new_counts.codes[fallback] > 1:
             diagnostics.add("duplicate_code")
         return tuple(sorted(diagnostics))
 
-    for old in removed:
+    for old in matches.removed:
         changes.append(
             EditionChange(
                 action="removed",
@@ -1278,7 +1300,7 @@ def _record_changes(before: Sequence[ValueRecord], after: Sequence[ValueRecord])
                 before=old,
             )
         )
-    for new in added:
+    for new in matches.added:
         changes.append(
             EditionChange(
                 action="added",
@@ -1290,7 +1312,9 @@ def _record_changes(before: Sequence[ValueRecord], after: Sequence[ValueRecord])
                 after=new,
             )
         )
-    for old, new, match_basis in pairs:
+    for pair in matches.pairs:
+        old = pair.before
+        new = pair.after
         fields = _changed_fields(old, new)
         if not fields:
             continue
@@ -1310,7 +1334,7 @@ def _record_changes(before: Sequence[ValueRecord], after: Sequence[ValueRecord])
         )
         identity_diagnostics: set[IdentityDiagnosticCode] = set()
         if (
-            match_basis == "code"
+            pair.basis == "code"
             and old.stable_id is not None
             and new.stable_id is not None
             and old.stable_id.casefold() != new.stable_id.casefold()
@@ -1324,7 +1348,7 @@ def _record_changes(before: Sequence[ValueRecord], after: Sequence[ValueRecord])
                 scope=old.scope,
                 identifier=new.identifier,
                 stable_id=new.stable_id or old.stable_id,
-                identity_match=match_basis,
+                identity_match=pair.basis,
                 identity_diagnostics=tuple(sorted(identity_diagnostics)),
                 changed_fields=fields,
                 before=old,
@@ -1333,10 +1357,14 @@ def _record_changes(before: Sequence[ValueRecord], after: Sequence[ValueRecord])
         )
     classified = [_classify_change(change) for change in changes]
     classified = _attach_derived_causes(classified)
-    return sorted(
-        classified,
-        key=lambda row: (row.scope, row.identifier, row.action),
-    )
+    classified.sort(key=lambda row: (row.scope, row.identifier, row.action))
+    return classified
+
+
+class _CauseKey(NamedTuple):
+    scope: RecordScope
+    identifier: str
+    stable_id: str | None
 
 
 def _attach_derived_causes(changes: Sequence[EditionChange]) -> list[EditionChange]:
@@ -1363,9 +1391,7 @@ def _attach_derived_causes(changes: Sequence[EditionChange]) -> list[EditionChan
             if old != new
         ]
         causes = {
-            (parent.scope, parent.identifier, parent.stable_id): ChangeReference(
-                scope=parent.scope, identifier=parent.identifier, stable_id=parent.stable_id
-            )
+            _CauseKey(parent.scope, parent.identifier, parent.stable_id)
             for parent in parent_changes
             if parent.before is not None
             and any(
@@ -1373,10 +1399,15 @@ def _attach_derived_causes(changes: Sequence[EditionChange]) -> list[EditionChan
                 for index in changed_indexes
             )
         }
-        ordered_causes = tuple(causes[key] for key in sorted(causes))
+        if not causes:
+            result.append(change)
+            continue
+        ordered_causes = tuple(
+            ChangeReference(scope=cause.scope, identifier=cause.identifier, stable_id=cause.stable_id)
+            for cause in sorted(causes, key=lambda item: (item.scope, item.identifier, item.stable_id or ""))
+        )
         recommendations = set(change.recommendation_codes)
-        if ordered_causes:
-            recommendations.add("inspect_ancestor_change")
+        recommendations.add("inspect_ancestor_change")
         result.append(
             change.model_copy(
                 update={
@@ -1627,19 +1658,18 @@ def _load_standard(source: StandardSource, version: int) -> EntityTypeStandard:
 
 
 def _select_versions(source: StandardSource, versions: Iterable[int] | None) -> tuple[int, ...]:
-    selected = source.versions if versions is None else tuple(versions)
+    available = source.versions
+    selected = available if versions is None else tuple(versions)
     if not selected:
         raise ValueError("At least one version is required")
     if any(type(version) is not int for version in selected):
         raise ValueError("Versions must be integers")
     if len(set(selected)) != len(selected):
         raise ValueError("Versions must not contain duplicates")
-    unavailable = tuple(
-        version for version in selected if type(version) is not int or version not in source.versions
-    )
+    unavailable = tuple(version for version in selected if version not in available)
     if unavailable:
-        raise ValueError(f"Unavailable versions {unavailable}; available versions: {source.versions}")
-    return tuple(selected)
+        raise ValueError(f"Unavailable versions {unavailable}; available versions: {available}")
+    return selected
 
 
 def compare_editions(
@@ -1674,20 +1704,18 @@ def compare_editions(
     new_standard = _load_standard(source, to_version)
     if old_standard.source_sha256 is None or new_standard.source_sha256 is None:
         raise ValueError("Parsed source XML is missing its SHA-256 digest")
-    all_before = tuple(_inspection_records(old_standard))
-    all_after = tuple(_inspection_records(new_standard))
-    before = [
-        row
-        for row in all_before
-        if (scope in {"all", "entities"} and row.scope == "entity")
-        or (scope in {"all", "enumerations"} and row.scope.startswith("enumeration"))
-    ]
-    after = [
-        row
-        for row in all_after
-        if (scope in {"all", "entities"} and row.scope == "entity")
-        or (scope in {"all", "enumerations"} and row.scope.startswith("enumeration"))
-    ]
+
+    def in_scope(standard: EntityTypeStandard) -> list[ValueRecord]:
+        return [
+            row
+            for row in _inspection_records(standard)
+            if scope == "all"
+            or (scope == "entities" and row.scope == "entity")
+            or (scope == "enumerations" and row.scope != "entity")
+        ]
+
+    before = in_scope(old_standard)
+    after = in_scope(new_standard)
     changes = _record_changes(before, after)
     if entity_prefix is not None:
         changes = [
@@ -1724,7 +1752,7 @@ def compare_editions(
         changes=tuple(selected),
         total=total,
         truncated=total > len(selected),
-        counts=ChangeCounts(**dict(Counter(change.action for change in changes))),
+        counts=ChangeCounts(**Counter(change.action for change in changes)),
     )
 
 

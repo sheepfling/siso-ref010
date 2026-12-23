@@ -11,13 +11,13 @@ import hashlib
 import sys
 from io import BytesIO
 from pathlib import Path
-from typing import cast
+from typing import NamedTuple, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from zipfile import BadZipFile, ZipFile
 
-from tools.siso_ref010.standard_metadata import ProvenanceRegistry, SourceRecord
+from tools.siso_ref010.standard_metadata import ProvenanceRegistry
 
 REGISTRY = Path("src/siso_ref010/data/standards/PROVENANCE.json")
 MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
@@ -33,7 +33,17 @@ ALLOWED_HOSTS = {
 }
 
 
-def _read_https(url: str) -> tuple[bytes, str]:
+class _Download(NamedTuple):
+    payload: bytes
+    final_url: str
+
+
+class _EditionPayload(NamedTuple):
+    xml: bytes
+    archive_member: str | None = None
+
+
+def _read_https(url: str) -> _Download:
     parsed = urlsplit(url)
     if parsed.scheme != "https" or parsed.hostname not in ALLOWED_HOSTS:
         raise ValueError(f"Source URL uses an unapproved host or scheme: {url}")
@@ -46,7 +56,7 @@ def _read_https(url: str) -> tuple[bytes, str]:
         payload = response.read(MAX_DOWNLOAD_BYTES + 1)
     if len(payload) > MAX_DOWNLOAD_BYTES:
         raise ValueError(f"Source download exceeds {MAX_DOWNLOAD_BYTES} bytes: {url}")
-    return payload, final_url
+    return _Download(payload, final_url)
 
 
 def _git_blob_sha1(payload: bytes) -> str:
@@ -54,10 +64,10 @@ def _git_blob_sha1(payload: bytes) -> str:
     return hashlib.sha1(header + payload).hexdigest()
 
 
-def _edition_payload(payload: bytes, url: str, expected_sha256: str) -> tuple[bytes, str | None]:
+def _edition_payload(payload: bytes, url: str, expected_sha256: str) -> _EditionPayload:
     if not urlsplit(url).path.casefold().endswith(".zip"):
-        return payload, None
-    matches: list[tuple[str, bytes]] = []
+        return _EditionPayload(payload)
+    matches: list[_EditionPayload] = []
     total_xml_bytes = 0
     try:
         with ZipFile(BytesIO(payload)) as archive:
@@ -80,14 +90,14 @@ def _edition_payload(payload: bytes, url: str, expected_sha256: str) -> tuple[by
                             f"XML member exceeds {MAX_EDITION_XML_BYTES} uncompressed bytes: {info.filename}"
                         )
                     if hashlib.sha256(candidate).hexdigest() == expected_sha256:
-                        matches.append((info.filename, candidate))
+                        matches.append(_EditionPayload(candidate, info.filename))
     except BadZipFile as error:
         raise ValueError(f"Source did not contain a valid ZIP archive: {url}") from error
     if len(matches) != 1:
         raise ValueError(
             f"Expected one XML payload matching the registry hash; found {len(matches)} in {url}"
         )
-    return matches[0][1], matches[0][0]
+    return matches[0]
 
 
 def main() -> int:
@@ -106,21 +116,18 @@ def main() -> int:
         entry = entries.get(version)
         if entry is None:
             parser.error(f"Edition v{version} is not in {args.registry}")
-        sources: list[tuple[str, SourceRecord]] = [("primary", entry.primary_source)] + [
-            ("mirror", mirror) for mirror in entry.verified_mirrors
-        ]
         unavailable: list[str] = []
-        matched_source: tuple[str, str, bytes, str | None] | None = None
         failure: str | None = None
-        for source_kind, source in sources:
+        for index, source in enumerate((entry.primary_source, *entry.verified_mirrors)):
+            source_kind = "primary" if index == 0 else "mirror"
             source_url = source.url
             try:
-                downloaded, final_url = _read_https(source_url)
+                download = _read_https(source_url)
             except (HTTPError, URLError, OSError) as error:
                 unavailable.append(f"{source_kind} {source_url}: {error}")
                 continue
             try:
-                edition_xml, archive_member = _edition_payload(downloaded, source_url, entry.sha256)
+                edition_xml, archive_member = _edition_payload(download.payload, source_url, entry.sha256)
             except (ValueError, BadZipFile) as error:
                 failure = f"{source_kind} source payload invalid: {error}"
                 break
@@ -132,23 +139,19 @@ def main() -> int:
                     f"git_blob_sha1={git_blob}"
                 )
                 break
-            matched_source = source_kind, final_url, edition_xml, archive_member
+            member = f" member={archive_member}" if archive_member is not None else ""
+            print(
+                f"PASS v{version} ({source_kind}): bytes={len(edition_xml)} sha256={sha256} "
+                f"git_blob_sha1={git_blob} source={download.final_url}{member}"
+            )
+            if source_kind == "mirror" and unavailable:
+                print(f"  verified mirror used because {unavailable[0]}")
             break
-        if matched_source is None:
+        else:
+            failure = "; ".join(unavailable) or "no primary source or mirror is listed"
+        if failure is not None:
             failures += 1
-            detail = failure or "; ".join(unavailable) or "no primary source or mirror is listed"
-            print(f"FAIL v{version}: {detail}", file=sys.stderr)
-            continue
-        source_kind, final_url, edition_xml, archive_member = matched_source
-        sha256 = hashlib.sha256(edition_xml).hexdigest()
-        git_blob = _git_blob_sha1(edition_xml)
-        member = f" member={archive_member}" if archive_member is not None else ""
-        print(
-            f"PASS v{version} ({source_kind}): bytes={len(edition_xml)} sha256={sha256} "
-            f"git_blob_sha1={git_blob} source={final_url}{member}"
-        )
-        if source_kind == "mirror" and unavailable:
-            print(f"  verified mirror used because {unavailable[0]}")
+            print(f"FAIL v{version}: {failure}", file=sys.stderr)
     print(f"Upstream byte checks: passed={len(versions) - failures}, failures={failures}")
     return 1 if failures else 0
 

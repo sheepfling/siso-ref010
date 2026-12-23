@@ -1,7 +1,8 @@
 import json
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from hashlib import sha256
+from typing import NamedTuple
 
 import pytest
 
@@ -816,8 +817,12 @@ def test_bundled_adjacent_snapshots_and_direct_v35_v37_target_reconcile() -> Non
     assert all(change.caused_by for change in derived)
     assert all(cause.identifier in direct_entity_changes for change in derived for cause in change.caused_by)
 
-    def identity(record: ValueRecord) -> tuple[str, str]:
-        return (record.scope, record.stable_id or record.identifier)
+    class Identity(NamedTuple):
+        scope: str
+        identifier: str
+
+    def identity(record: ValueRecord) -> Identity:
+        return Identity(record.scope, record.stable_id or record.identifier)
 
     middle_from_first = {identity(change.after): change.after for change in first.changes if change.after}
     middle_from_second = {
@@ -846,9 +851,11 @@ def test_all_bundled_edition_ranges_reconcile_by_adjacent_composition() -> None:
     def signature(records: tuple[ValueRecord, ...]) -> Counter[str]:
         return Counter(fingerprint(record) for record in records)
 
-    def apply_changes(
-        state: Counter[str], changes: tuple[tuple[str | None, str | None], ...]
-    ) -> Counter[str]:
+    class FingerprintChange(NamedTuple):
+        before: str | None
+        after: str | None
+
+    def apply_changes(state: Counter[str], changes: Iterable[FingerprintChange]) -> Counter[str]:
         result = state.copy()
         for before, after in changes:
             if before is not None:
@@ -862,23 +869,21 @@ def test_all_bundled_edition_ranges_reconcile_by_adjacent_composition() -> None:
         return result
 
     signatures_by_version: dict[int, Counter[str]] = {}
-    adjacent: dict[tuple[int, int], tuple[tuple[str | None, str | None], ...]] = {}
-    previous_version: int | None = None
+    changes_by_target: dict[int, list[FingerprintChange]] = {}
     previous_records: tuple[ValueRecord, ...] | None = None
     for version in versions:
         records = tuple(_inspection_records(_load_standard(BUNDLED_STANDARD_SOURCE, version)))
         signatures_by_version[version] = signature(records)
         assert _record_changes(records, records) == []
-        if previous_version is not None and previous_records is not None:
+        if previous_records is not None:
             adjacent_changes = _record_changes(previous_records, records)
-            adjacent[(previous_version, version)] = tuple(
-                (
+            changes_by_target[version] = [
+                FingerprintChange(
                     fingerprint(change.before) if change.before is not None else None,
                     fingerprint(change.after) if change.after is not None else None,
                 )
                 for change in adjacent_changes
-            )
-        previous_version = version
+            ]
         previous_records = records
     del previous_records, records
 
@@ -886,8 +891,7 @@ def test_all_bundled_edition_ranges_reconcile_by_adjacent_composition() -> None:
         composed_state = signatures_by_version[from_version]
         for to_index in range(start_index + 1, len(versions)):
             to_version = versions[to_index]
-            previous_version = versions[to_index - 1]
-            composed_state = apply_changes(composed_state, adjacent[(previous_version, to_version)])
+            composed_state = apply_changes(composed_state, changes_by_target[to_version])
             target_signature = signatures_by_version[to_version]
             assert composed_state == target_signature
 

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TypeAlias
+from typing import NamedTuple, TypeAlias
 
 from ._references import referenced_tables
 from .errors import SisoRef010ValueError
@@ -32,6 +32,7 @@ __all__ = [
     "CatalogChild",
     "CatalogData",
     "ChildrenByPrefix",
+    "DomainRow",
     "build_catalog_data",
 ]
 
@@ -54,6 +55,13 @@ class CatalogChild:
     source_order: int
 
 
+class DomainRow(NamedTuple):
+    """A domain choice and the entity kind to which it applies."""
+
+    kind: KindCode
+    choice: CatalogChild
+
+
 ChildrenByPrefix: TypeAlias = Mapping[tuple[EntityFieldCode, ...], tuple[CatalogChild, ...]]
 
 
@@ -65,7 +73,7 @@ class CatalogData:
     countries: Mapping[CountryCode, str]
     country_rows: tuple[CatalogChild, ...]
     domains: Mapping[tuple[KindCode, DomainCode], str]
-    domain_rows: tuple[tuple[KindCode, CatalogChild], ...]
+    domain_rows: tuple[DomainRow, ...]
     kinds: Mapping[KindCode, str]
     kind_rows: tuple[CatalogChild, ...]
     categories: Mapping[EntityKey, str]
@@ -75,7 +83,7 @@ class CatalogData:
     children_by_prefix: ChildrenByPrefix
 
 
-def _field_values(expression: str) -> tuple[KindCode, ...]:
+def _field_values(expression: str) -> list[KindCode]:
     values: list[KindCode] = []
     for part in expression.split(","):
         part = part.strip()
@@ -111,7 +119,7 @@ def _field_values(expression: str) -> tuple[KindCode, ...]:
                 context={"range": part, "minimum": minimum, "maximum": maximum},
             )
         values.extend(KindCode(value) for value in range(minimum, maximum + 1))
-    return tuple(values)
+    return values
 
 
 def _applicability_values(value: str | None, field_index: int) -> tuple[KindCode, ...]:
@@ -130,11 +138,11 @@ def _applicability_values(value: str | None, field_index: int) -> tuple[KindCode
     return tuple(dict.fromkeys(result))
 
 
-def _entry_values(entry: ReferenceEntry) -> tuple[int, ...]:
+def _entry_values(entry: ReferenceEntry) -> Iterable[int]:
     if entry.value is not None:
         return (entry.value,)
     if entry.value_min is not None and entry.value_max is not None:
-        return tuple(range(entry.value_min, entry.value_max + 1))
+        return range(entry.value_min, entry.value_max + 1)
     return ()
 
 
@@ -182,6 +190,7 @@ def _walk_entry(
     parents: Iterable[int],
     enumerations_by_uid: EnumerationTableIndex,
 ) -> Iterator[_CatalogRow]:
+    # Each expanded row needs the same stable prefix, even for a one-shot input.
     parents = tuple(parents)
     if entry.tag == "subcategory_xref":
         tables = referenced_tables(entry.source.get("xref"), enumerations_by_uid)
@@ -205,35 +214,35 @@ def _walk_entry(
             yield from _walk_entry(child, next_parents, enumerations_by_uid)
 
 
-def _build_enumeration_indexes(
-    standard: EntityTypeStandard,
-) -> tuple[
-    dict[CountryCode, str],
-    tuple[CatalogChild, ...],
-    dict[tuple[KindCode, DomainCode], str],
-    tuple[tuple[KindCode, CatalogChild], ...],
-    dict[KindCode, str],
-    tuple[CatalogChild, ...],
-]:
-    countries: dict[CountryCode, str] = {}
-    country_rows: list[CatalogChild] = []
-    domains: dict[tuple[KindCode, DomainCode], str] = {}
-    domain_rows: list[tuple[KindCode, CatalogChild]] = []
-    kinds: dict[KindCode, str] = {}
-    kind_rows: list[CatalogChild] = []
+@dataclass(slots=True)
+class _EnumerationIndexes:
+    countries: dict[CountryCode, str] = field(default_factory=dict[CountryCode, str])
+    country_rows: list[CatalogChild] = field(default_factory=list[CatalogChild])
+    domains: dict[tuple[KindCode, DomainCode], str] = field(
+        default_factory=dict[tuple[KindCode, DomainCode], str]
+    )
+    domain_rows: list[DomainRow] = field(default_factory=list[DomainRow])
+    kinds: dict[KindCode, str] = field(default_factory=dict[KindCode, str])
+    kind_rows: list[CatalogChild] = field(default_factory=list[CatalogChild])
+
+
+def _build_enumeration_indexes(standard: EntityTypeStandard) -> _EnumerationIndexes:
+    indexes = _EnumerationIndexes()
     for table in standard.enumerations:
         if table.name == "Entity Kind":
             for row in table.entries:
                 if row.value is not None and row.description is not None:
-                    kinds[KindCode(row.value)] = row.description
-                    kind_rows.append(CatalogChild(KindCode(row.value), row.description, len(kind_rows)))
+                    indexes.kinds[KindCode(row.value)] = row.description
+                    indexes.kind_rows.append(
+                        CatalogChild(KindCode(row.value), row.description, len(indexes.kind_rows))
+                    )
             continue
         if table.name == "Country":
             for row in table.entries:
                 if row.value is not None and row.description is not None:
-                    countries[CountryCode(row.value)] = row.description
-                    country_rows.append(
-                        CatalogChild(CountryCode(row.value), row.description, len(country_rows))
+                    indexes.countries[CountryCode(row.value)] = row.description
+                    indexes.country_rows.append(
+                        CatalogChild(CountryCode(row.value), row.description, len(indexes.country_rows))
                     )
             continue
         if table.name.endswith("Domain"):
@@ -242,35 +251,30 @@ def _build_enumeration_indexes(
                 if row.value is None or row.description is None:
                     continue
                 for kind in parent_kinds:
-                    domains[(kind, DomainCode(row.value))] = row.description
-                    domain_rows.append(
-                        (kind, CatalogChild(DomainCode(row.value), row.description, len(domain_rows)))
+                    indexes.domains[(kind, DomainCode(row.value))] = row.description
+                    indexes.domain_rows.append(
+                        DomainRow(
+                            kind,
+                            CatalogChild(DomainCode(row.value), row.description, len(indexes.domain_rows)),
+                        )
                     )
             continue
-    return (
-        countries,
-        tuple(country_rows),
-        domains,
-        tuple(domain_rows),
-        kinds,
-        tuple(kind_rows),
+    return indexes
+
+
+@dataclass(slots=True)
+class _HierarchyIndexes:
+    categories: dict[EntityKey, str] = field(default_factory=dict[EntityKey, str])
+    subcategories: dict[EntityKey, str] = field(default_factory=dict[EntityKey, str])
+    ambiguous_categories: dict[EntityKey, list[str]] = field(default_factory=dict[EntityKey, list[str]])
+    ambiguous_subcategories: dict[EntityKey, list[str]] = field(default_factory=dict[EntityKey, list[str]])
+    children_by_prefix: dict[tuple[EntityFieldCode, ...], list[CatalogChild]] = field(
+        default_factory=dict[tuple[EntityFieldCode, ...], list[CatalogChild]]
     )
 
 
-def _build_hierarchy_indexes(
-    standard: EntityTypeStandard,
-) -> tuple[
-    dict[EntityKey, str],
-    dict[EntityKey, str],
-    dict[EntityKey, tuple[str, ...]],
-    dict[EntityKey, tuple[str, ...]],
-    dict[tuple[EntityFieldCode, ...], list[CatalogChild]],
-]:
-    categories: dict[EntityKey, str] = {}
-    subcategories: dict[EntityKey, str] = {}
-    ambiguous_categories: dict[EntityKey, list[str]] = {}
-    ambiguous_subcategories: dict[EntityKey, list[str]] = {}
-    children_by_prefix: dict[tuple[EntityFieldCode, ...], list[CatalogChild]] = {}
+def _build_hierarchy_indexes(standard: EntityTypeStandard) -> _HierarchyIndexes:
+    indexes = _HierarchyIndexes()
     enumerations_by_uid = standard.enumeration_uid_index
     rows = (
         row
@@ -283,27 +287,23 @@ def _build_hierarchy_indexes(
         fields = (*row.parents, row.value)
         padded = (*fields, *((0,) * (7 - len(fields))))
         key = _key_for_fields(padded)
-        target = categories if len(row.parents) == 3 else subcategories
-        ambiguous_target = ambiguous_categories if len(row.parents) == 3 else ambiguous_subcategories
+        target = indexes.categories if len(row.parents) == 3 else indexes.subcategories
+        ambiguous_target = (
+            indexes.ambiguous_categories if len(row.parents) == 3 else indexes.ambiguous_subcategories
+        )
         if key in target:
             ambiguous_target.setdefault(key, [target[key]]).append(row.description)
         target[key] = row.description
         prefix = _prefix_codes(row.parents)
         code = _child_code(len(row.parents), row.value)
-        children_by_prefix.setdefault(prefix, []).append(
+        indexes.children_by_prefix.setdefault(prefix, []).append(
             CatalogChild(
                 value=code,
                 description=row.description,
                 source_order=ordinal,
             )
         )
-    return (
-        categories,
-        subcategories,
-        {key: tuple(descriptions) for key, descriptions in ambiguous_categories.items()},
-        {key: tuple(descriptions) for key, descriptions in ambiguous_subcategories.items()},
-        children_by_prefix,
-    )
+    return indexes
 
 
 def _freeze_children(
@@ -341,25 +341,23 @@ def build_catalog_data(standard: EntityTypeStandard | None) -> CatalogData:
             children_by_prefix=MappingProxyType({}),
         )
 
-    countries, country_rows, domains, domain_rows, kinds, kind_rows = _build_enumeration_indexes(standard)
-    (
-        categories,
-        subcategories,
-        ambiguous_categories,
-        ambiguous_subcategories,
-        children_by_prefix,
-    ) = _build_hierarchy_indexes(standard)
+    enumerations = _build_enumeration_indexes(standard)
+    hierarchy = _build_hierarchy_indexes(standard)
     return CatalogData(
         standard=standard,
-        countries=MappingProxyType(countries),
-        country_rows=country_rows,
-        domains=MappingProxyType(domains),
-        domain_rows=domain_rows,
-        kinds=MappingProxyType(kinds),
-        kind_rows=kind_rows,
-        categories=MappingProxyType(categories),
-        subcategories=MappingProxyType(subcategories),
-        ambiguous_categories=MappingProxyType(ambiguous_categories),
-        ambiguous_subcategories=MappingProxyType(ambiguous_subcategories),
-        children_by_prefix=_freeze_children(children_by_prefix),
+        countries=MappingProxyType(enumerations.countries),
+        country_rows=tuple(enumerations.country_rows),
+        domains=MappingProxyType(enumerations.domains),
+        domain_rows=tuple(enumerations.domain_rows),
+        kinds=MappingProxyType(enumerations.kinds),
+        kind_rows=tuple(enumerations.kind_rows),
+        categories=MappingProxyType(hierarchy.categories),
+        subcategories=MappingProxyType(hierarchy.subcategories),
+        ambiguous_categories=MappingProxyType(
+            {key: tuple(labels) for key, labels in hierarchy.ambiguous_categories.items()}
+        ),
+        ambiguous_subcategories=MappingProxyType(
+            {key: tuple(labels) for key, labels in hierarchy.ambiguous_subcategories.items()}
+        ),
+        children_by_prefix=_freeze_children(hierarchy.children_by_prefix),
     )

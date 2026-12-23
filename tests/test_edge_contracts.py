@@ -74,7 +74,7 @@ def test_reference_model_validation_edges() -> None:
 
 
 def test_projection_parser_edges() -> None:
-    assert _field_values("X,,2-3") == (0, 2, 3)
+    assert _field_values("X,,2-3") == [0, 2, 3]
     assert _applicability_values(None, 0) == ()
     assert _applicability_values("1", 0) == (1,)
     assert _applicability_values("1", 1) == ()

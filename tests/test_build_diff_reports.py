@@ -4,7 +4,9 @@ from tools.siso_ref010.build_diff_reports import _parse_pair
 
 
 def test_report_pair_argument_is_not_tied_to_specific_editions() -> None:
-    assert _parse_pair("20:37") == (20, 37)
+    pair = _parse_pair("20:37")
+    assert pair == (20, 37)
+    assert pair.from_version == 20 and pair.to_version == 37
 
 
 def test_report_pair_argument_rejects_ambiguous_values() -> None:
