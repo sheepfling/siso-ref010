@@ -18,7 +18,7 @@ from siso_ref010.cli import main
 from siso_ref010.inspection import EntityResolution
 from siso_ref010.reporting import render_markdown
 from siso_ref010.snapshots import SnapshotEdition, SnapshotIndex
-from siso_ref010.sources import BUNDLED_STANDARD_SOURCE, BundledStandardSource
+from siso_ref010.sources import BundledStandardSource
 
 
 def test_bundled_projection_cache_shares_live_data_without_retaining_released_editions() -> None:
@@ -138,7 +138,8 @@ def test_future_synthetic_editions_drive_discovery_defaults_and_inspection(
     )
 
     monkeypatch.setattr(snapshots, "_index", lambda: registry)
-    monkeypatch.setattr(BUNDLED_STANDARD_SOURCE, "read_xml", lambda version: payloads[version])
+    # Restoring a bound method on the singleton would shadow later class-level overrides.
+    monkeypatch.setattr(BundledStandardSource, "read_xml", lambda self, version: payloads[version])
     with _BUNDLED_CATALOG_DATA_CACHE_LOCK:
         _BUNDLED_CATALOG_DATA_CACHE.clear()
 
