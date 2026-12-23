@@ -66,8 +66,11 @@ printf '%s\n' '[1,2,225,1,3,3,4]' '"1.3.153.6.4.2.0"' | python -m siso_ref010 de
 
 Each input line must be a JSON array of seven integers or a quoted dotted
 code. Each output line on stdout has `schema_version`, `command`, a zero-based
-`index` and either `result` or `error`. Invalid lines, including blank lines,
-produce error records in place. Processing continues to the end of input.
+`index` and exactly one of `result` or `error`. A successful line contains
+the same result as `describe --json`. A failed line includes `type`, `code`,
+`message` and `context` inside `error`. Use `code` for programmatic handling.
+Invalid lines, including blank lines, produce error records in place.
+Processing continues to the end of input.
 The exit status is 2 if any line failed, otherwise 0. Add `--exact` to reject
 incomplete matches. Use `--jsonl` alone as the output format.
 

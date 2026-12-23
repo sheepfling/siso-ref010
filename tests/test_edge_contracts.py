@@ -35,12 +35,14 @@ def test_pydantic_and_integer_boundary_edges() -> None:
     assert get_entity_kind_description(255) is None
     assert get_entity_domain_description(255) is None
 
-    with pytest.raises(TypeError, match="at most 7"):
+    with pytest.raises(TypeError, match="positional"):
         EntityType(*range(8))
     with pytest.raises(TypeError, match="multiple values"):
         EntityType(1, kind=1)  # pyright: ignore[reportCallIssue] -- deliberate duplicate
-    with pytest.raises(ValidationError):
+    with pytest.raises(TypeError, match="missing"):
         EntityType(kind=1)  # pyright: ignore[reportCallIssue] -- deliberate missing fields
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        EntityType(1, 2, 3, 4, 5, 6, 7, unknown=0)  # pyright: ignore[reportCallIssue] -- unknown field
     with pytest.raises(ValueError, match="contiguous"):
         EntityTypePrefix(kind=1, country=1)
     with pytest.raises(SisoRef010ValueError) as error:

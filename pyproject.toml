@@ -88,7 +88,7 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
-extend-select = ["D", "RUF022"]
+extend-select = ["ANN", "D", "RUF022"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"

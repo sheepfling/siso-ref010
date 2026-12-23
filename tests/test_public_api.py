@@ -2,9 +2,12 @@
 
 import ast
 import inspect
+import json
 import pickle
+import tomllib
 from collections.abc import Iterator
 from importlib import import_module
+from pathlib import Path
 from pkgutil import walk_packages
 from types import ModuleType
 from typing import NewType, cast, get_args, get_origin, get_overloads, get_type_hints
@@ -64,6 +67,37 @@ def test_public_exports(module_name: str) -> None:
                         assert target.id in exports
                         assert isinstance(statement, ast.AnnAssign)
                         assert ast.unparse(statement.annotation) == "TypeAlias"
+
+
+def test_python_floor_matches_development_tools() -> None:
+    root = Path(__file__).resolve().parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    tests = json.loads((root / "pyright-tests.json").read_text(encoding="utf-8"))
+    minimum = project["project"]["requires-python"].removeprefix(">=")
+    assert project["tool"]["pyright"]["pythonVersion"] == tests["pythonVersion"] == minimum
+    assert project["tool"]["ruff"]["target-version"] == "py" + minimum.replace(".", "")
+
+
+def test_entity_constructors_accept_their_declared_fields() -> None:
+    from siso_ref010 import EntityType, EntityTypePrefix
+    from siso_ref010.models.entity import EntityPrefixFields
+
+    signature = inspect.signature(EntityType)
+    assert tuple(signature.parameters) == tuple(EntityType.model_fields)
+    assert all(p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD for p in signature.parameters.values())
+    assert all(p.default is inspect.Parameter.empty for p in signature.parameters.values())
+    mixed = EntityType(1, 2, country=225, category=1, subcategory=3, specific=3, extra=4)
+    assert mixed == EntityType.model_validate_json(mixed.model_dump_json())
+    assert mixed == EntityType(*mixed.as_tuple())
+
+    signature = inspect.signature(EntityTypePrefix)
+    assert tuple(signature.parameters) == tuple(EntityTypePrefix.model_fields)
+    assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in signature.parameters.values())
+    assert set(get_type_hints(EntityPrefixFields)) == set(signature.parameters)
+    fields: EntityPrefixFields = {"kind": 1, "domain": 0, "country": None}
+    prefix = EntityTypePrefix(**fields)
+    assert prefix.values == (1, 0)
+    assert prefix.model_dump(exclude_unset=True) == fields
 
 
 def test_package_reexports_are_public_at_source() -> None:

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject unknown Python review filters with `invalid_review_filter` instead of silently returning an empty page. The CLI uses the same domains.
+- Breaking change for malformed `EntityType` calls. Native Python argument binding raises `TypeError` for missing or unexpected fields. Callers that handled only Pydantic `ValidationError` for these cases must also handle `TypeError`. Valid positional, keyword and mixed calls are unchanged.
 - Document public results in JSON Schema and validate model defaults.
 - Breaking change for callers that mutate exception diagnostics. Error codes and contexts are final, and the context mapping is read-only. Use `dict(exc.context)` to make a writable copy.
 - Report match status and depth on descriptions. Add `describe_exact()`,

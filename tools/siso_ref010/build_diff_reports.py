@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+
+from pydantic import BaseModel
 
 from siso_ref010 import SisoRef010API
 from siso_ref010.cli import render_diff_summary
 
 
-def _write_json(path: Path, value: Any) -> None:
+def _write_json(path: Path, value: BaseModel) -> None:
     path.write_text(
         json.dumps(value.model_dump(mode="json"), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
@@ -30,7 +32,7 @@ def _parse_pair(value: str) -> tuple[int, int]:
 
 def build_reports(
     output_dir: Path,
-    pairs: tuple[tuple[int, int], ...],
+    pairs: Iterable[tuple[int, int]],
 ) -> tuple[Path, ...]:
     output_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []

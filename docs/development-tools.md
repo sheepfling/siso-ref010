@@ -54,10 +54,28 @@ Ruff checks export ordering and Google-style docstrings. The tests in
 Pydantic field descriptions and default validation. Run them with
 `python -m pytest tests/test_public_api.py`.
 
-Python 3.11 is the minimum supported version. Use explicit `TypeAlias`
-and `TypeVar` declarations until the minimum supports Python 3.12's
-`type` statement and native type parameters. Keep aliases importable
-through a supported module. Document incompatible changes in the changelog.
+### Python 3.11 compatibility exception
+
+This project retains Python 3.11 support for existing consumers. Raising
+the minimum to the engineering baseline of 3.12 would exclude supported
+installations. Python 3.11 cannot parse native type aliases or type
+parameters. Use `TypeAlias` and `TypeVar` until the minimum is raised in
+a breaking release. Change the package metadata, Ruff, both Pyright
+projects, CI endpoints and installation guide together at that point.
+
+### Constructor and data contracts
+
+Use Pydantic's generated constructor unless the supported Python input
+differs from the stored model. `EntityType` accepts positional integers
+in wire order. `EntityTypePrefix` accepts integer keywords while preserving
+the distinction between omitted fields and explicit nulls for
+`exclude_unset`. Both models expose nominal codes after validation.
+Keep the runtime and static call signatures in sync and test both.
+
+Preserve domain values through lookups. Use explicit result and error
+variants for structured output, then serialize at the CLI boundary. Review
+changes to diagnostics, required fields, aliases, stored types and output
+formats for compatibility. Record breaking changes in the changelog.
 
 ## Shared orchestration
 

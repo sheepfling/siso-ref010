@@ -9,6 +9,7 @@ from io import StringIO
 from typing import cast
 
 import pytest
+from pydantic import TypeAdapter, ValidationError
 
 from siso_ref010 import (
     EntityInput,
@@ -23,6 +24,7 @@ from siso_ref010 import (
 )
 from siso_ref010.catalog import ReferenceCatalog
 from siso_ref010.cli import main
+from siso_ref010.cli._schema import DescribeFailure, DescribeSuccess
 from siso_ref010.parsing import EntityTypeXmlParser
 
 EXACT = (1, 2, 225, 1, 3, 3, 4)
@@ -210,6 +212,13 @@ def test_json_lines_continue_after_errors(
     assert not captured.err
     records = [json.loads(line) for line in captured.out.splitlines()]
     assert [item["index"] for item in records] == list(range(5))
+    assert all(item["schema_version"] == 1 and item["command"] == "describe" for item in records)
+    assert set(records[0]) == {"schema_version", "command", "index", "result"}
+    assert set(records[1]) == {"schema_version", "command", "index", "error"}
+    assert set(records[1]["error"]) == {"type", "code", "message", "context"}
+    assert records[0]["result"] == SisoRef010API.bundled(37).describe(EXACT).model_dump(
+        mode="json", by_alias=True
+    )
     assert records[0]["result"] == records[-1]["result"]
     assert [item["error"]["code"] for item in records[1:4]] == [
         "invalid_json_line",
@@ -219,6 +228,26 @@ def test_json_lines_continue_after_errors(
     monkeypatch.setattr("sys.stdin", StringIO(json.dumps(TROMP)))
     assert main(["describe", "--jsonl"]) == 0
     assert json.loads(capsys.readouterr().out)["result"]["status"] == "unspecified"
+
+
+def test_json_line_variants_exclude_contradictory_states(api: SisoRef010API) -> None:
+    response = TypeAdapter(DescribeSuccess | DescribeFailure)
+    header = {"index": 0, "command": "describe", "schema_version": 1}
+    error = {"code": "bad_code", "type": "ValueError", "message": "Invalid code", "context": {}}
+    result = api.describe(EXACT)
+    assert isinstance(response.validate_python({**header, "result": result}), DescribeSuccess)
+    assert isinstance(response.validate_python({**header, "error": error}), DescribeFailure)
+    for invalid in (
+        header,
+        {**header, "result": result, "error": error},
+        {**header, "result": result, "index": -1},
+        {**header, "result": result, "index": "0"},
+        {**header, "result": result, "command": "query"},
+        {**header, "error": error, "schema_version": 2},
+        {**header, "error": {"message": "missing details"}},
+    ):
+        with pytest.raises(ValidationError):
+            response.validate_python(invalid)
 
 
 def test_validation_helpers(api: SisoRef010API) -> None:

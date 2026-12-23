@@ -5,39 +5,34 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Mapping
-from typing import NotRequired, TypedDict
+from typing import TypedDict
 
 from pydantic import BaseModel
 
 from ..errors import SisoRef010Error
-from ..inspection import EditionReport
 from ..reporting import render_json_envelope
 from ._schema import JSON_SCHEMA_VERSION
 
 
-class CliErrorPayload(TypedDict):
+class _Message(TypedDict):
     type: str
     message: str
-    code: NotRequired[str]
-    context: NotRequired[Mapping[str, object]]
+
+
+class _Diagnostic(_Message):
+    code: str
+    context: Mapping[str, object]
+
+
+class _ErrorEnvelope(TypedDict):
+    schema_version: int
+    command: str | None
+    error: _Message | _Diagnostic
 
 
 def write_json_result(command: str, result: BaseModel) -> None:
     """Write a result model using the versioned machine-readable envelope."""
-    if isinstance(result, EditionReport):
-        print(render_json_envelope(result, command=command, schema_version=JSON_SCHEMA_VERSION))
-        return
-    print(
-        json.dumps(
-            {
-                "schema_version": JSON_SCHEMA_VERSION,
-                "command": command,
-                "result": result.model_dump(mode="json", by_alias=True),
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-    )
+    print(render_json_envelope(result, command=command, schema_version=JSON_SCHEMA_VERSION))
 
 
 def write_json_error(
@@ -47,18 +42,12 @@ def write_json_error(
     package_error: SisoRef010Error | None = None,
 ) -> None:
     """Write errors to stderr without contaminating a JSON result on stdout."""
-    error: CliErrorPayload = {"type": error_type, "message": message}
-    if package_error is not None:
-        error["code"] = package_error.code
-        error["context"] = dict(package_error.context)
-    print(
-        json.dumps(
-            {
-                "schema_version": JSON_SCHEMA_VERSION,
-                "command": command,
-                "error": error,
-            },
-            ensure_ascii=False,
-        ),
-        file=sys.stderr,
-    )
+    error: _Message | _Diagnostic
+    if package_error is None:
+        error = _Message(type=error_type, message=message)
+    else:
+        error = _Diagnostic(
+            type=error_type, message=message, code=package_error.code, context=dict(package_error.context)
+        )
+    envelope = _ErrorEnvelope(schema_version=JSON_SCHEMA_VERSION, command=command, error=error)
+    print(json.dumps(envelope, ensure_ascii=False), file=sys.stderr)

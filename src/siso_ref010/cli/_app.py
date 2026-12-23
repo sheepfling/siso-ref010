@@ -7,7 +7,7 @@ import sys
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
-from typing import BinaryIO, cast
+from typing import BinaryIO, Literal, cast
 
 from pydantic import BaseModel
 
@@ -98,14 +98,14 @@ def _dump_bundled(args: argparse.Namespace, *, machine: bool) -> None:
         print(f"Wrote v{version} to {output}")
 
 
-def _parse_entity_prefix(value: str) -> tuple[int, ...]:
+def _parse_entity_prefix(value: str) -> EntityTypePrefix:
     try:
         fields = tuple(int(part) for part in value.split("."))
     except ValueError as error:
         raise ValueError("--entity-prefix must be dotted decimal fields, such as 1.3.153") from error
     if not 3 <= len(fields) <= 7 or any(field < 0 for field in fields):
         raise ValueError("--entity-prefix must contain 3 through 7 nonnegative dotted fields")
-    return fields
+    return EntityTypePrefix.from_values(fields)
 
 
 def _compare_result(args: argparse.Namespace) -> EditionDiff:
@@ -352,7 +352,7 @@ def _handle_api_command(command: str, args: argparse.Namespace, machine: bool, a
                 print(f"{choice.value}: {choice.description}{suffix}")
 
 
-def _handle_command(command: str, args: argparse.Namespace, machine: bool) -> int:
+def _handle_command(command: str, args: argparse.Namespace, machine: bool) -> Literal[0, 2]:
     if args.warmup and command in {"versions", "dump", "history", "compare", "key"}:
         raise ValueError("--warmup applies only to commands that load an edition API")
     if command == "versions":

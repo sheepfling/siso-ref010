@@ -4,11 +4,20 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import NoReturn
+from typing import NoReturn, get_args
 
 from .._version import __version__
 from ..api import Collection
-from ..inspection import EditionValueKind
+from ..comparison import (
+    ApplicationMigration,
+    ChangeAction,
+    ChangeCategory,
+    ComparisonScope,
+    Compatibility,
+    ReviewPriority,
+    SemanticMeaning,
+)
+from ..inspection import DiagnosticSeverity, EditionValueKind
 from ._output import write_json_error
 
 
@@ -127,7 +136,7 @@ def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
     compare = commands.add_parser("compare", help="Compare values between two SISO-REF-010 editions")
     compare.add_argument("from_version", type=int)
     compare.add_argument("to_version", type=int)
-    compare.add_argument("--scope", choices=("all", "entities", "enumerations"), default="all")
+    compare.add_argument("--scope", choices=get_args(ComparisonScope), default="all")
     comparison_filter = compare.add_mutually_exclusive_group()
     comparison_filter.add_argument("--entity-prefix", help="Filter entities by dotted code prefix")
     comparison_filter.add_argument("--enum-uid", type=int, help="Filter to one enumeration table UID")
@@ -138,53 +147,37 @@ def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
         help="Select output detail (defaults to summary for text and JSON)",
     )
     compare.add_argument("--offset", type=int, default=0, help="Review-queue page offset")
-    compare.add_argument(
-        "--priority", choices=("high", "medium", "low", "none"), help="Filter review-queue priority"
-    )
+    compare.add_argument("--priority", choices=get_args(ReviewPriority), help="Filter review-queue priority")
     compare.add_argument(
         "--wire-encoding",
         "--compatibility",
         dest="wire_encoding",
-        choices=(
-            "unchanged",
-            "additive",
-            "potentially_breaking",
-            "breaking",
-            "not_applicable",
-            "not_assessed",
-        ),
+        choices=get_args(Compatibility),
         help="Filter review-queue wire-encoding assessment (--compatibility is an alias)",
     )
     compare.add_argument(
         "--identifier-resolution",
-        choices=(
-            "unchanged",
-            "additive",
-            "potentially_breaking",
-            "breaking",
-            "not_applicable",
-            "not_assessed",
-        ),
+        choices=get_args(Compatibility),
         help="Filter review-queue identifier-resolution assessment",
     )
     compare.add_argument(
         "--semantic-meaning",
-        choices=("unchanged", "changed", "not_applicable", "not_assessed"),
+        choices=get_args(SemanticMeaning),
         help="Filter review-queue semantic-meaning assessment",
     )
     compare.add_argument(
         "--application-migration",
-        choices=("none", "recommended", "required", "not_applicable", "not_assessed"),
+        choices=get_args(ApplicationMigration),
         help="Filter review-queue application-migration assessment",
     )
     compare.add_argument(
         "--action",
-        choices=("added", "removed", "modified", "moved", "recoded"),
+        choices=get_args(ChangeAction),
         help="Filter review-queue action",
     )
     compare.add_argument(
         "--category",
-        choices=("semantic", "relationship", "lifecycle", "documentation", "provenance", "raw_metadata"),
+        choices=get_args(ChangeCategory),
         help="Filter by change category; includes matching low-priority records",
     )
     compare.add_argument(
@@ -211,11 +204,11 @@ def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
     )
     diagnostics.add_argument("--code", help="Filter by diagnostic code")
     diagnostics.add_argument("--table-uid", type=int, help="Filter findings attached to one source table")
-    diagnostics.add_argument("--severity", choices=("error", "warning", "info"))
+    diagnostics.add_argument("--severity", choices=tuple(DiagnosticSeverity))
     tables = inspection.add_parser("tables", help="List enumeration tables and their annotations")
     tables.add_argument("--query", help="Filter table name or applicability")
     values = inspection.add_parser("values", help="List source values with optional metadata filters")
-    values.add_argument("--kind", choices=tuple(kind.value for kind in EditionValueKind))
+    values.add_argument("--kind", choices=tuple(EditionValueKind))
     values.add_argument("--table-uid", type=int, help="Limit to one enumeration table")
     values.add_argument("--status", help="Match an exact source status attribute")
     deprecated = values.add_mutually_exclusive_group()

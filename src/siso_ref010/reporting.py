@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Iterable, Sequence
+from typing import TypedDict
+
+from pydantic import BaseModel
 
 from .inspection import (
     EditionExampleKind,
@@ -418,17 +421,27 @@ def render_json(report: EditionReport, *, indent: int | None = 2) -> str:
     return report.model_dump_json(indent=indent, by_alias=True)
 
 
+class _ResultEnvelope(TypedDict):
+    schema_version: int
+    command: str
+    result: dict[str, object]
+
+
 def render_json_envelope(
-    report: EditionReport,
+    report: BaseModel,
     *,
     command: str = "inspect.report",
     schema_version: int = 1,
     indent: int = 2,
 ) -> str:
-    """Serialize a report in the CLI's versioned JSON result envelope."""
-    result = json.loads(render_json(report, indent=None))
+    """Serialize a result in the CLI envelope, defaulting to the edition report command."""
+    envelope = _ResultEnvelope(
+        schema_version=schema_version,
+        command=command,
+        result=report.model_dump(mode="json", by_alias=True),
+    )
     return json.dumps(
-        {"schema_version": schema_version, "command": command, "result": result},
+        envelope,
         ensure_ascii=False,
         indent=indent,
     )

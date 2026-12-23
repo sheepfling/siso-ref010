@@ -10,7 +10,7 @@ import struct
 from collections.abc import Iterable, Mapping, Sequence
 from enum import IntEnum
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, ClassVar, Final, NoReturn, Self, cast
+from typing import Annotated, ClassVar, Final, NoReturn, Self, TypedDict, Unpack, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -31,6 +31,7 @@ from .codes import (
 __all__ = [
     "EntityDomain",
     "EntityKind",
+    "EntityPrefixFields",
     "EntityType",
     "EntityTypePrefix",
     "create_entity_domain_from_number",
@@ -240,35 +241,34 @@ class EntityType(BaseModel):
         Field(ge=0, le=LIMITS[6], description="Final discriminator within the selected specific variant."),
     ]
 
-    # Expose the seven positional-or-keyword fields to IDEs. At runtime keep
-    # Pydantic's validation errors for omitted, extra and duplicate arguments.
-    if TYPE_CHECKING:
+    def __init__(
+        self,
+        kind: int,
+        domain: int,
+        country: int,
+        category: int,
+        subcategory: int,
+        specific: int,
+        extra: int,
+    ) -> None:
+        """Supply all seven fields in wire order, by name, or a combination of both.
 
-        def __init__(  # noqa: D107 - documented on the runtime implementation
-            self,
-            kind: int,
-            domain: int,
-            country: int,
-            category: int,
-            subcategory: int,
-            specific: int,
-            extra: int,
-        ) -> None: ...
-    else:
-
-        def __init__(self, *args: object, **data: object) -> None:
-            """Supply all seven fields in wire order, by name, or a combination of both."""
-            if len(args) > len(NAMES):
-                raise TypeError(f"EntityType takes at most {len(NAMES)} positional arguments")
-            values = dict(data)
-            for name, value in zip(NAMES, args, strict=False):
-                if name in values:
-                    raise TypeError(f"EntityType got multiple values for field {name!r}")
-                values[name] = value
-            try:
-                super().__init__(**values)
-            except ValidationError as exc:
-                _raise_entity_validation_error(exc)
+        Raises:
+            TypeError: Arguments are missing, duplicated, unexpected or nonintegral.
+            SisoRef010ValueError: A code exceeds its unsigned wire range.
+        """
+        try:
+            super().__init__(
+                kind=kind,
+                domain=domain,
+                country=country,
+                category=category,
+                subcategory=subcategory,
+                specific=specific,
+                extra=extra,
+            )
+        except ValidationError as exc:
+            _raise_entity_validation_error(exc)
 
     def as_tuple(self) -> tuple[EntityFieldCode, ...]:
         """Return the seven numeric fields in DIS wire order."""
@@ -350,6 +350,18 @@ class EntityType(BaseModel):
         return cls.from_key(int.from_bytes(value, "big"))
 
 
+class EntityPrefixFields(TypedDict, total=False):
+    """Keyword inputs for a contiguous prefix, preserving omitted keys and explicit nulls."""
+
+    kind: int | None
+    domain: int | None
+    country: int | None
+    category: int | None
+    subcategory: int | None
+    specific: int | None
+    extra: int | None
+
+
 class EntityTypePrefix(BaseModel):
     """A validated, contiguous prefix of the seven DIS entity fields."""
 
@@ -384,36 +396,20 @@ class EntityTypePrefix(BaseModel):
         Field(ge=0, le=LIMITS[6], description="Final discriminator within the selected specific variant."),
     ] = None
 
-    if TYPE_CHECKING:
-
-        def __init__(  # noqa: D107 - documented on the runtime implementation
-            self,
-            *,
-            kind: int | None = None,
-            domain: int | None = None,
-            country: int | None = None,
-            category: int | None = None,
-            subcategory: int | None = None,
-            specific: int | None = None,
-            extra: int | None = None,
-        ) -> None: ...
-
-    else:
-
-        def __init__(self, **data: object) -> None:
-            """Supply consecutive fields by name, starting with kind."""
-            try:
-                super().__init__(**data)
-            except ValidationError as exc:
-                detail = exc.errors()[0]
-                if detail["type"] in {"greater_than_equal", "less_than_equal"}:
-                    _raise_entity_validation_error(exc)
-                name = str(detail["loc"][0]) if detail["loc"] else "prefix"
-                raise SisoRef010ValueError(
-                    f"Invalid {name}: {detail['msg']}.",
-                    code="invalid_entity_field",
-                    context={"field": name, "value": detail["input"]},
-                ) from exc
+    def __init__(self, **data: Unpack[EntityPrefixFields]) -> None:
+        """Supply consecutive fields by name, starting with kind."""
+        try:
+            super().__init__(**data)
+        except ValidationError as exc:
+            detail = exc.errors()[0]
+            if detail["type"] in {"greater_than_equal", "less_than_equal"}:
+                _raise_entity_validation_error(exc)
+            name = str(detail["loc"][0]) if detail["loc"] else "prefix"
+            raise SisoRef010ValueError(
+                f"Invalid {name}: {detail['msg']}.",
+                code="invalid_entity_field",
+                context={"field": name, "value": detail["input"]},
+            ) from exc
 
     @model_validator(mode="after")
     def validate_contiguous_fields(self) -> Self:
