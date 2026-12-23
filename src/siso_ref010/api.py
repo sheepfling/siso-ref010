@@ -11,7 +11,7 @@ from collections.abc import Iterable, Iterator
 from datetime import date as Date
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final, NamedTuple, cast
+from typing import Annotated, ClassVar, Final, NamedTuple, Self, cast
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
@@ -426,7 +426,7 @@ class SisoRef010API:
         version: int | None = None,
         *,
         query_backend: EntityQueryBackend | None = None,
-    ) -> SisoRef010API:
+    ) -> Self:
         """Load one of the bundled SISO-REF-010 editions by its release number."""
         selected_version = max(BUNDLED_STANDARD_SOURCE.versions) if version is None else version
         result = cls(ReferenceCatalog.bundled(selected_version), query_backend=query_backend)
@@ -470,7 +470,7 @@ class SisoRef010API:
         path: PathInput,
         *,
         query_backend: EntityQueryBackend | None = None,
-    ) -> SisoRef010API:
+    ) -> Self:
         """Build a catalog from a local XML file and optionally supply a query backend."""
         source = normalize_path(path)
         result = cls(ReferenceCatalog.from_xml(source), query_backend=query_backend)
@@ -484,7 +484,7 @@ class SisoRef010API:
         version: int,
         *,
         query_backend: EntityQueryBackend | None = None,
-    ) -> SisoRef010API:
+    ) -> Self:
         """Retrieve one version from a pluggable standard source."""
         result = cls(ReferenceCatalog.from_source(source, version), query_backend=query_backend)
         is_bundled = type(source) is BundledStandardSource
@@ -503,7 +503,7 @@ class SisoRef010API:
         selected_source = source if source is not None else BUNDLED_STANDARD_SOURCE
         selected_versions = selected_source.versions if versions is None else versions
         for version in selected_versions:
-            yield EditionAPI(version, cls.from_source(selected_source, version))
+            yield EditionAPI(version=version, api=cls.from_source(selected_source, version))
 
     @classmethod
     def entity_history(

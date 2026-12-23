@@ -13,7 +13,7 @@ import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Annotated, ClassVar, Literal, TypeAlias
+from typing import Annotated, ClassVar, Literal, Self, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, model_validator
 
@@ -21,11 +21,14 @@ BASELINE = Path(__file__).with_name("repository-hygiene-baseline.json")
 Severity: TypeAlias = Literal["error", "review"]
 
 
-@dataclass(frozen=True, slots=True, order=True)
+@dataclass(frozen=True, slots=True, order=True, kw_only=True)
 class FindingFingerprint:
     rule_id: str
     path: str
     evidence: str
+
+
+_NonBlank: TypeAlias = Annotated[str, Field(pattern=r"\S")]
 
 
 class BaselineAcknowledgement(BaseModel):
@@ -33,27 +36,14 @@ class BaselineAcknowledgement(BaseModel):
         frozen=True, extra="forbid", strict=True, validate_default=True
     )
 
-    rule_id: Annotated[str, Field(min_length=1)]
-    path: Annotated[str, Field(min_length=1)]
-    evidence: Annotated[str, Field(min_length=1)]
-    reason: Annotated[str, Field(min_length=1)]
+    rule_id: _NonBlank
+    path: _NonBlank
+    evidence: _NonBlank
+    reason: _NonBlank
 
     @property
     def fingerprint(self) -> FindingFingerprint:
-        return FindingFingerprint(self.rule_id, self.path, self.evidence)
-
-    @model_validator(mode="after")
-    def fields_are_not_whitespace(self) -> BaselineAcknowledgement:
-        fields = (
-            ("rule_id", self.rule_id),
-            ("path", self.path),
-            ("evidence", self.evidence),
-            ("reason", self.reason),
-        )
-        for field_name, value in fields:
-            if not value.strip():
-                raise ValueError(f"Baseline field {field_name!r} must not be blank")
-        return self
+        return FindingFingerprint(rule_id=self.rule_id, path=self.path, evidence=self.evidence)
 
 
 class RepositoryHygieneBaseline(BaseModel):
@@ -65,14 +55,14 @@ class RepositoryHygieneBaseline(BaseModel):
     acknowledged: list[BaselineAcknowledgement]
 
     @model_validator(mode="after")
-    def fingerprints_are_unique(self) -> RepositoryHygieneBaseline:
-        fingerprints = [record.fingerprint for record in self.acknowledged]
-        if len(fingerprints) != len(set(fingerprints)):
+    def fingerprints_are_unique(self) -> Self:
+        fingerprints = {record.fingerprint for record in self.acknowledged}
+        if len(fingerprints) != len(self.acknowledged):
             raise ValueError("Baseline acknowledgement fingerprints must be unique")
         return self
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Finding:
     rule_id: str
     category: str
@@ -84,7 +74,7 @@ class Finding:
 
     @property
     def fingerprint(self) -> FindingFingerprint:
-        return FindingFingerprint(self.rule_id, self.path, self.evidence)
+        return FindingFingerprint(rule_id=self.rule_id, path=self.path, evidence=self.evidence)
 
 
 def _finding(
@@ -96,7 +86,15 @@ def _finding(
     evidence: str,
     reason: str,
 ) -> Finding:
-    return Finding(rule_id, category, severity, path, line, evidence.strip(), reason)
+    return Finding(
+        rule_id=rule_id,
+        category=category,
+        severity=severity,
+        path=path,
+        line=line,
+        evidence=evidence.strip(),
+        reason=reason,
+    )
 
 
 def _assignment_names(node: ast.Assign | ast.AnnAssign) -> set[str]:

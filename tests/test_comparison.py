@@ -1,8 +1,8 @@
 import json
 from collections import Counter
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from hashlib import sha256
-from typing import NamedTuple
 
 import pytest
 
@@ -817,12 +817,13 @@ def test_bundled_adjacent_snapshots_and_direct_v35_v37_target_reconcile() -> Non
     assert all(change.caused_by for change in derived)
     assert all(cause.identifier in direct_entity_changes for change in derived for cause in change.caused_by)
 
-    class Identity(NamedTuple):
+    @dataclass(frozen=True, slots=True, kw_only=True)
+    class Identity:
         scope: str
         identifier: str
 
     def identity(record: ValueRecord) -> Identity:
-        return Identity(record.scope, record.stable_id or record.identifier)
+        return Identity(scope=record.scope, identifier=record.stable_id or record.identifier)
 
     middle_from_first = {identity(change.after): change.after for change in first.changes if change.after}
     middle_from_second = {
@@ -851,21 +852,22 @@ def test_all_bundled_edition_ranges_reconcile_by_adjacent_composition() -> None:
     def signature(records: tuple[ValueRecord, ...]) -> Counter[str]:
         return Counter(fingerprint(record) for record in records)
 
-    class FingerprintChange(NamedTuple):
+    @dataclass(frozen=True, slots=True, kw_only=True)
+    class FingerprintChange:
         before: str | None
         after: str | None
 
     def apply_changes(state: Counter[str], changes: Iterable[FingerprintChange]) -> Counter[str]:
         result = state.copy()
-        for before, after in changes:
-            if before is not None:
-                before_key = before
+        for change in changes:
+            if change.before is not None:
+                before_key = change.before
                 assert result[before_key] > 0
                 result.subtract((before_key,))
                 if result[before_key] == 0:
                     del result[before_key]
-            if after is not None:
-                result.update((after,))
+            if change.after is not None:
+                result.update((change.after,))
         return result
 
     signatures_by_version: dict[int, Counter[str]] = {}
@@ -879,8 +881,8 @@ def test_all_bundled_edition_ranges_reconcile_by_adjacent_composition() -> None:
             adjacent_changes = _record_changes(previous_records, records)
             changes_by_target[version] = [
                 FingerprintChange(
-                    fingerprint(change.before) if change.before is not None else None,
-                    fingerprint(change.after) if change.after is not None else None,
+                    before=fingerprint(change.before) if change.before is not None else None,
+                    after=fingerprint(change.after) if change.after is not None else None,
                 )
                 for change in adjacent_changes
             ]

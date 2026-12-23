@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from threading import RLock
-from typing import NamedTuple, cast
+from typing import Self, cast
 from weakref import WeakValueDictionary
 
 from ._paths import normalize_path
@@ -114,7 +115,8 @@ def _ambiguous_choice_error(
     )
 
 
-class _DuplicateLabels(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _DuplicateLabels:
     code: EntityFieldCode
     descriptions: tuple[str, ...]
 
@@ -125,7 +127,7 @@ def _duplicate_descriptions(rows: Iterable[CatalogChild]) -> _DuplicateLabels | 
         grouped.setdefault(row.value, []).append(row.description)
     return next(
         (
-            _DuplicateLabels(key, tuple(descriptions))
+            _DuplicateLabels(code=key, descriptions=tuple(descriptions))
             for key, descriptions in grouped.items()
             if len(descriptions) > 1
         ),
@@ -178,7 +180,8 @@ def _description_for(data: CatalogData, entity: EntityType) -> str:
     return "-"
 
 
-class _SourceLabel(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _SourceLabel:
     depth: int
     description: str
 
@@ -200,7 +203,9 @@ def _search_descriptions(data: CatalogData, query: str) -> dict[str, tuple[str, 
                 extra=ExtraCode(padded[6]),
                 signed=False,
             )
-            source_rows_by_key.setdefault(key, []).append(_SourceLabel(len(fields), row.description))
+            source_rows_by_key.setdefault(key, []).append(
+                _SourceLabel(depth=len(fields), description=row.description)
+            )
 
     results: dict[str, tuple[str, ...]] = {}
     for key, source_rows in source_rows_by_key.items():
@@ -226,7 +231,7 @@ class ReferenceCatalog:
         self._qualified_cache: dict[EntityKey, str] = {}
 
     @classmethod
-    def bundled(cls, version: int | None = None) -> ReferenceCatalog:
+    def bundled(cls, version: int | None = None) -> Self:
         """Load the selected bundled edition, defaulting to the latest available."""
         if version is None:
             versions = BUNDLED_STANDARD_SOURCE.versions
@@ -240,7 +245,7 @@ class ReferenceCatalog:
         return cls.from_source(BUNDLED_STANDARD_SOURCE, version)
 
     @classmethod
-    def from_source(cls, source: StandardSource, version: int) -> ReferenceCatalog:
+    def from_source(cls, source: StandardSource, version: int) -> Self:
         """Retrieve and parse one edition from a versioned standard source."""
         available = source.versions
         if type(version) is not int or version not in available:
@@ -250,14 +255,15 @@ class ReferenceCatalog:
                 code="unavailable_bundled_version" if bundled else "unavailable_source_version",
                 context={"version": version, "available": available},
             )
-        if type(source) is BundledStandardSource:
+        # Only the base catalog can safely skip __init__ when reusing a projection.
+        if cls is ReferenceCatalog and type(source) is BundledStandardSource:
             return cls._from_data(_bundled_catalog_data(version))
         xml = source.read_xml(version)
         standard = EntityTypeXmlParser.from_bytes(xml)
         return cls(standard)
 
     @classmethod
-    def _from_data(cls, data: CatalogData) -> ReferenceCatalog:
+    def _from_data(cls, data: CatalogData) -> Self:
         """Create a catalog with shared immutable data and per-instance caches."""
         catalog = cls.__new__(cls)
         catalog._data = data
@@ -266,7 +272,7 @@ class ReferenceCatalog:
         return catalog
 
     @classmethod
-    def from_xml(cls, path: PathInput) -> ReferenceCatalog:
+    def from_xml(cls, path: PathInput) -> Self:
         """Read a local XML file and index its entity and enumeration records."""
         source = normalize_path(path)
         return cls(EntityTypeXmlParser.from_file(source))
@@ -358,14 +364,14 @@ class ReferenceCatalog:
         """Return a copy of the catalog's kind-to-label mapping."""
         duplicate = _duplicate_descriptions(self._data.kind_rows)
         if duplicate is not None:
-            _raise_ambiguous_enumeration_name("Entity kind", *duplicate)
+            _raise_ambiguous_enumeration_name("Entity kind", duplicate.code, duplicate.descriptions)
         return dict(self._data.kinds)
 
     def get_all_domains_of(self, kind: KindCode) -> dict[DomainCode, str]:
         """List domain labels applicable to this kind."""
         duplicate = _duplicate_descriptions(self.get_domain_choices(kind))
         if duplicate is not None:
-            _raise_ambiguous_enumeration_name("Domain", *duplicate)
+            _raise_ambiguous_enumeration_name("Domain", duplicate.code, duplicate.descriptions)
         return {
             domain: text for (parent_kind, domain), text in self._data.domains.items() if parent_kind == kind
         }
@@ -413,7 +419,7 @@ class ReferenceCatalog:
         """Return the kind label or an unknown label including the requested code."""
         duplicate = _duplicate_descriptions(row for row in self._data.kind_rows if row.value == kind)
         if duplicate is not None:
-            _raise_ambiguous_enumeration_name("Entity kind", *duplicate)
+            _raise_ambiguous_enumeration_name("Entity kind", duplicate.code, duplicate.descriptions)
         return self._data.kinds.get(kind) or f"Unknown kind {kind}"
 
     def get_domain_name(self, entity: EntityType) -> str:

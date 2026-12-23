@@ -7,7 +7,7 @@ from datetime import date as Date
 from functools import lru_cache
 from hashlib import sha256
 from importlib.resources import files
-from typing import Annotated, ClassVar, Final, Literal
+from typing import Annotated, ClassVar, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -73,7 +73,7 @@ class SnapshotIndex(BaseModel):
     ]
 
     @model_validator(mode="after")
-    def validate_layout(self) -> SnapshotIndex:
+    def validate_layout(self) -> Self:
         """Require unique editions, the latest first and contiguous coverage of the stream."""
         if not self.editions:
             raise ValueError("edition list is empty")

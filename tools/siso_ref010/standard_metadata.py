@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, ClassVar, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
 
@@ -92,9 +92,9 @@ class ProvenanceRegistry(StrictModel):
     validation_schemas: list[ValidationSchema]
 
     @model_validator(mode="after")
-    def edition_versions_are_unique(self) -> ProvenanceRegistry:
-        versions = [entry.version for entry in self.entries]
-        if len(versions) != len(set(versions)):
+    def edition_versions_are_unique(self) -> Self:
+        versions = {entry.version for entry in self.entries}
+        if len(versions) != len(self.entries):
             raise ValueError("Provenance edition versions must be unique")
         return self
 
@@ -119,7 +119,7 @@ class StandardPackIndex(StrictModel):
     editions: list[PackedEdition]
 
     @model_validator(mode="after")
-    def edition_layout_is_consistent(self) -> StandardPackIndex:
+    def edition_layout_is_consistent(self) -> Self:
         if not self.editions:
             raise ValueError("Pack index must contain at least one edition")
         if self.latest_version != self.editions[0].version:

@@ -45,22 +45,18 @@ def pack_is_current(data_dir: Path = DATA) -> bool:
             payload = (data_dir / f"v{version}.xml").read_bytes()
             digest = sha256(payload).hexdigest()
             blob_digest = sha1(b"blob " + str(len(payload)).encode() + b"\0" + payload).hexdigest()
-            expected = {
-                "version": version,
-                "date": source.edition_date,
-                "sha256": source.sha256,
-                "size": len(payload),
-                "offset": offset,
-                "title": source.title,
-                "source_file": f"xml/v{version}.xml",
-            }
+            expected = PackedEdition(
+                version=version,
+                date=source.edition_date,
+                sha256=source.sha256,
+                size=len(payload),
+                offset=offset,
+                title=source.title,
+                source_file=f"xml/v{version}.xml",
+            )
         except (KeyError, OSError, TypeError, ValueError):
             return False
-        if (
-            digest != source.sha256
-            or blob_digest != source.git_blob_sha1
-            or indexed != PackedEdition.model_validate(expected)
-        ):
+        if digest != source.sha256 or blob_digest != source.git_blob_sha1 or indexed != expected:
             return False
         offset += len(payload)
 
@@ -68,6 +64,8 @@ def pack_is_current(data_dir: Path = DATA) -> bool:
 
 
 class PackSummary(NamedTuple):
+    """Build statistics in the edition-count and byte-size order used by callers."""
+
     editions: int
     size_bytes: int
 
@@ -130,7 +128,7 @@ def build(preset: int = 9) -> PackSummary:
     (DATA / "index.json").write_text(
         json.dumps(index.model_dump(mode="json"), indent=2) + "\n", encoding="utf-8"
     )
-    return PackSummary(len(editions), len(pack))
+    return PackSummary(editions=len(editions), size_bytes=len(pack))
 
 
 def main() -> int:

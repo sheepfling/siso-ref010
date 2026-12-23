@@ -9,9 +9,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import sys
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
-from typing import NamedTuple, cast
+from typing import cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -33,12 +34,14 @@ ALLOWED_HOSTS = {
 }
 
 
-class _Download(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Download:
     payload: bytes
     final_url: str
 
 
-class _EditionPayload(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _EditionPayload:
     xml: bytes
     archive_member: str | None = None
 
@@ -56,7 +59,7 @@ def _read_https(url: str) -> _Download:
         payload = response.read(MAX_DOWNLOAD_BYTES + 1)
     if len(payload) > MAX_DOWNLOAD_BYTES:
         raise ValueError(f"Source download exceeds {MAX_DOWNLOAD_BYTES} bytes: {url}")
-    return _Download(payload, final_url)
+    return _Download(payload=payload, final_url=final_url)
 
 
 def _git_blob_sha1(payload: bytes) -> str:
@@ -66,7 +69,7 @@ def _git_blob_sha1(payload: bytes) -> str:
 
 def _edition_payload(payload: bytes, url: str, expected_sha256: str) -> _EditionPayload:
     if not urlsplit(url).path.casefold().endswith(".zip"):
-        return _EditionPayload(payload)
+        return _EditionPayload(xml=payload)
     matches: list[_EditionPayload] = []
     total_xml_bytes = 0
     try:
@@ -90,7 +93,7 @@ def _edition_payload(payload: bytes, url: str, expected_sha256: str) -> _Edition
                             f"XML member exceeds {MAX_EDITION_XML_BYTES} uncompressed bytes: {info.filename}"
                         )
                     if hashlib.sha256(candidate).hexdigest() == expected_sha256:
-                        matches.append(_EditionPayload(candidate, info.filename))
+                        matches.append(_EditionPayload(xml=candidate, archive_member=info.filename))
     except BadZipFile as error:
         raise ValueError(f"Source did not contain a valid ZIP archive: {url}") from error
     if len(matches) != 1:
@@ -127,10 +130,11 @@ def main() -> int:
                 unavailable.append(f"{source_kind} {source_url}: {error}")
                 continue
             try:
-                edition_xml, archive_member = _edition_payload(download.payload, source_url, entry.sha256)
+                edition = _edition_payload(download.payload, source_url, entry.sha256)
             except (ValueError, BadZipFile) as error:
                 failure = f"{source_kind} source payload invalid: {error}"
                 break
+            edition_xml = edition.xml
             sha256 = hashlib.sha256(edition_xml).hexdigest()
             git_blob = _git_blob_sha1(edition_xml)
             if len(edition_xml) != entry.bytes or sha256 != entry.sha256 or git_blob != entry.git_blob_sha1:
@@ -139,7 +143,7 @@ def main() -> int:
                     f"git_blob_sha1={git_blob}"
                 )
                 break
-            member = f" member={archive_member}" if archive_member is not None else ""
+            member = f" member={edition.archive_member}" if edition.archive_member is not None else ""
             print(
                 f"PASS v{version} ({source_kind}): bytes={len(edition_xml)} sha256={sha256} "
                 f"git_blob_sha1={git_blob} source={download.final_url}{member}"

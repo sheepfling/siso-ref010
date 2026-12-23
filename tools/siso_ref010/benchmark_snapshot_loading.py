@@ -12,14 +12,15 @@ from time import perf_counter
 
 
 def _measure_child(operation: str, version: int) -> None:
+    # Each child times the first import along with its operation.
     started = perf_counter()
     if operation == "snapshot":
-        from siso_ref010.snapshots import read_snapshot_bytes
+        from siso_ref010.snapshots import read_snapshot_bytes  # noqa: PLC0415
 
         payload_size = len(read_snapshot_bytes(version))
         first_result = None
     elif operation in {"api", "startup"}:
-        from siso_ref010 import SisoRef010API
+        from siso_ref010 import SisoRef010API  # noqa: PLC0415
 
         api = SisoRef010API.bundled(version)
         first_result = api.info().data_version if operation == "startup" else None
@@ -81,7 +82,8 @@ def main() -> int:
     if args.iterations < 1:
         parser.error("--iterations must be positive")
 
-    from siso_ref010 import SisoRef010API
+    # The controller reads the index only after the child path has returned.
+    from siso_ref010 import SisoRef010API  # noqa: PLC0415
 
     available = SisoRef010API.bundled_versions().versions
     if not available:

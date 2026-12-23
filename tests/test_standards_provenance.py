@@ -33,12 +33,12 @@ def test_zip_xml_member_must_fit_decompression_limit(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(provenance, "MAX_EDITION_XML_BYTES", 7)
     monkeypatch.setattr(provenance, "MAX_ARCHIVE_XML_BYTES", 7)
 
-    xml, member = provenance._edition_payload(
+    edition = provenance._edition_payload(
         payload, "https://sourceforge.net/file.zip", sha256(b"<ebv />").hexdigest()
     )
 
-    assert xml == b"<ebv />"
-    assert member == "edition.xml"
+    assert edition.xml == b"<ebv />"
+    assert edition.archive_member == "edition.xml"
 
     oversized = BytesIO()
     with ZipFile(oversized, "w") as archive:

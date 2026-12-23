@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tools.ci import _release_tag_matches_version, _release_worktree_is_clean
-from tools.siso_ref010.check_installed import _check_distribution_version
+from tools.siso_ref010.check_installed import _check_distribution_files, _check_distribution_version
 
 
 @pytest.mark.parametrize(
@@ -45,8 +45,6 @@ def test_release_profile_requires_a_clean_worktree() -> None:
 
 
 def test_source_distribution_policy_excludes_repository_development_files() -> None:
-    from tools.siso_ref010.check_installed import _check_distribution_files
-
     base = "siso_ref010-0.1.0a0/"
     package_files = (
         "src/siso_ref010/py.typed",

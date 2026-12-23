@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable
 from statistics import median
 from time import perf_counter
 
 from siso_ref010 import SisoRef010API
 from siso_ref010.inspection import EditionValue
+from siso_ref010.query_backend import EntityFieldFilters, EntityQueryRequest
 
-_FIELD_NAMES = ("entity_kind", "domain", "country", "category", "subcategory", "specific", "extra")
 
-
-def _matches(row: EditionValue, fields: tuple[int | None, ...], text: str | None) -> bool:
+def _matches(row: EditionValue, fields: EntityFieldFilters, text: str | None) -> bool:
     codes = row.hierarchy_codes
     for index, requested in enumerate(fields):
         if requested is None:
@@ -42,21 +42,22 @@ def _matches(row: EditionValue, fields: tuple[int | None, ...], text: str | None
     return True
 
 
-def _scan_total(rows: tuple[EditionValue, ...], fields: tuple[int | None, ...], text: str | None) -> int:
+def _scan_total(rows: Iterable[EditionValue], fields: EntityFieldFilters, text: str | None) -> int:
     return sum(_matches(row, fields, text) for row in rows)
 
 
-def _indexed_total(api: SisoRef010API, fields: tuple[int | None, ...], text: str | None) -> int:
+def _indexed_total(api: SisoRef010API, request: EntityQueryRequest) -> int:
     return api.query_entities(
-        entity_kind=fields[0],
-        domain=fields[1],
-        country=fields[2],
-        category=fields[3],
-        subcategory=fields[4],
-        specific=fields[5],
-        extra=fields[6],
-        text=text,
-        limit=0,
+        entity_kind=request.entity_kind,
+        domain=request.domain,
+        country=request.country,
+        category=request.category,
+        subcategory=request.subcategory,
+        specific=request.specific,
+        extra=request.extra,
+        text=request.text,
+        limit=request.limit,
+        offset=request.offset,
     ).total
 
 
@@ -90,10 +91,22 @@ def main() -> int:
     warmup_ms = (perf_counter() - warmup_start) * 1000
     rows = api.inspector.entity_values()
 
+    country = EntityQueryRequest(
+        entity_kind=None,
+        domain=None,
+        country=args.country,
+        category=None,
+        subcategory=None,
+        specific=None,
+        extra=None,
+        text=None,
+        limit=0,
+        offset=0,
+    )
     cases = (
-        ((None, None, args.country, None, None, None, None), None),
-        ((args.entity_kind, None, args.country, args.category, None, None, None), None),
-        ((None, None, args.country, None, None, None, None), args.text),
+        country,
+        country._replace(entity_kind=args.entity_kind, category=args.category),
+        country._replace(text=args.text),
     )
     print(f"edition v{version}: {len(rows):,} source entity records")
     print(
@@ -105,22 +118,21 @@ def main() -> int:
     print(f"another API instance from the process cache: {cached_construction_ms:.3f} ms")
     print(f"first one-off query without warmup: {one_off_ms:.3f} ms ({one_off.total} matches)")
     print(f"explicit query-backend warmup: {warmup_ms:.3f} ms ({warmup.indexed_records or 0:,} indexed rows)")
-    for fields, text in cases:
-        filter_labels = [
-            f"{name}={value}" for name, value in zip(_FIELD_NAMES, fields, strict=True) if value is not None
-        ]
-        if text is not None:
-            filter_labels.append(f"text={text!r}")
+    for request in cases:
+        fields = request.fields
+        filter_labels = [f"{name}={value}" for name, value in fields._asdict().items() if value is not None]
+        if request.text is not None:
+            filter_labels.append(f"text={request.text!r}")
         indexed_times: list[float] = []
         scan_times: list[float] = []
         indexed_total = 0
         scan_total = 0
         for _ in range(args.iterations):
             started = perf_counter()
-            indexed_total = _indexed_total(api, fields, text)
+            indexed_total = _indexed_total(api, request)
             indexed_times.append((perf_counter() - started) * 1000)
             started = perf_counter()
-            scan_total = _scan_total(rows, fields, text)
+            scan_total = _scan_total(rows, fields, request.text)
             scan_times.append((perf_counter() - started) * 1000)
         print(
             f"filters={', '.join(filter_labels)}: indexed median {median(indexed_times):.3f} ms; "

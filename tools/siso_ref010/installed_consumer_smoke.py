@@ -9,21 +9,21 @@ import json
 from importlib.metadata import version as installed_version
 from importlib.resources import files
 
+import siso_ref010.snapshots as snapshots
+import siso_ref010.sources as sources
 from siso_ref010 import EntityType, SisoRef010API, __version__, decode_key, encode_entity
 from siso_ref010.catalog import BUNDLED_STANDARD_VERSIONS
+from siso_ref010.cli import main as cli_main
 from siso_ref010.reporting import render_json, render_markdown
 from siso_ref010.sources import BUNDLED_STANDARD_SOURCE
 
 
 def _check_index_only_discovery() -> None:
-    import siso_ref010.snapshots as snapshots
-    import siso_ref010.sources as sources
-    from siso_ref010.cli import main
-
     def fail_if_xml_is_read(*args: object, **kwargs: object) -> None:
         raise AssertionError("edition discovery attempted to load XML")
 
-    original_reads = snapshots.read_snapshot_bytes, sources.read_snapshot_bytes
+    read_snapshot = snapshots.read_snapshot_bytes
+    read_source = sources.read_snapshot_bytes
     try:
         snapshots.read_snapshot_bytes = fail_if_xml_is_read
         sources.read_snapshot_bytes = fail_if_xml_is_read
@@ -31,12 +31,13 @@ def _check_index_only_discovery() -> None:
         assert tuple(edition.version for edition in editions) == BUNDLED_STANDARD_VERSIONS
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            assert main(["versions", "--json"]) == 0
+            assert cli_main(["versions", "--json"]) == 0
         result = json.loads(output.getvalue())["result"]
         assert result["versions"] == list(BUNDLED_STANDARD_VERSIONS)
         assert result["default_version"] == max(BUNDLED_STANDARD_VERSIONS)
     finally:
-        snapshots.read_snapshot_bytes, sources.read_snapshot_bytes = original_reads
+        snapshots.read_snapshot_bytes = read_snapshot
+        sources.read_snapshot_bytes = read_source
 
 
 def _check_all_editions() -> dict[int, str]:

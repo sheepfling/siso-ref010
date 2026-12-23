@@ -11,6 +11,8 @@ from tempfile import TemporaryDirectory
 
 from packaging.version import Version
 
+from siso_ref010 import SisoRef010API
+
 WHEELHOUSE_REQUIREMENTS = (
     "pydantic>=2.7,<3",
     "setuptools>=77",
@@ -44,8 +46,6 @@ def _index_check() -> tuple[str, ...]:
 
 
 def _edition_endpoints() -> tuple[int, ...]:
-    from siso_ref010 import SisoRef010API
-
     versions = SisoRef010API.bundled_versions().versions
     if not versions:
         raise ValueError("No bundled editions are available for endpoint checks")

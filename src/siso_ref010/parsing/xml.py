@@ -8,7 +8,6 @@ from codecs import BOM_UTF8
 from dataclasses import dataclass, field
 from hashlib import sha256
 from io import TextIOBase
-from typing import NamedTuple
 
 from pydantic import ValidationError
 
@@ -54,7 +53,8 @@ def _children(element: ET.Element, tag: str) -> list[ET.Element]:
     return [child for child in element if _tag(child) == tag]
 
 
-class _ChangeRequestKey(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _ChangeRequestKey:
     minimum: str | None
     maximum: str | None
 
@@ -67,7 +67,7 @@ class _ModelBuilder:
         self._tags: dict[str, str] = {}
 
     def _change_request(self, minimum: str | None, maximum: str | None) -> ChangeRequest:
-        key = _ChangeRequestKey(minimum, maximum)
+        key = _ChangeRequestKey(minimum=minimum, maximum=maximum)
         cached = self._requests.get(key)
         if cached is None:
             cached = ChangeRequest.model_validate({"minimum": minimum, "maximum": maximum})
@@ -156,7 +156,7 @@ class _ModelBuilder:
         )
 
 
-@dataclass
+@dataclass(slots=True, kw_only=True)
 class _EntityTable:
     element: ET.Element
     branches: list[EntityBranch] = field(default_factory=list[EntityBranch])
@@ -201,7 +201,7 @@ class _StreamProjection:
                 if event == "start":
                     stack.append(element)
                     if len(stack) == 2 and _tag(element) == "cet":
-                        self.tables.append(_EntityTable(element))
+                        self.tables.append(_EntityTable(element=element))
                     continue
                 if len(stack) == 3 and _tag(stack[1]) == "cet" and _tag(element) == "entity":
                     table = self.tables[-1]

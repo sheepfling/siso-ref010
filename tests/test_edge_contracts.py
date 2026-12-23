@@ -7,6 +7,7 @@ from typing import NoReturn
 import pytest
 from pydantic import ValidationError
 
+import siso_ref010.cli._app as cli
 from siso_ref010 import EntityType, EntityTypePrefix, SisoRef010API, SisoRef010TypeError, SisoRef010ValueError
 from siso_ref010._references import referenced_tables
 from siso_ref010.catalog import ReferenceCatalog
@@ -128,8 +129,6 @@ def test_public_catalog_and_cli_error_edges(
         main(["--xml", str(missing), "info"])
     assert exit_code.value.code == 2
     capsys.readouterr()
-
-    import siso_ref010.cli._app as cli
 
     def interrupt(_value: str) -> NoReturn:
         raise KeyboardInterrupt
