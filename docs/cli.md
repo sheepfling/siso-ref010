@@ -73,11 +73,37 @@ The wildcard skips domain. The omitted fields after country are also free.
 | Only the next choices | `list extras 1 2 225 1 3 3` |
 | First ten rows in source order | `query "*" --limit 10` |
 
-Use one to seven dotted fields or named numeric options. Zero is a value.
+Use one to seven dotted fields or named inclusions. Zero is a value.
 A nonzero country filter also includes generic country-zero rows.
 Use `--text` for a literal case-insensitive substring. Add `--json` for
 structured output. The default page size is 100. Use `--offset` to skip
 matches or `--limit 0` to return all of them.
+
+## Combining filters
+
+Each named field accepts a code, a comma list, inclusive ranges or a mixture
+such as `1,3-5`. Alternatives within a field are combined with OR. Different
+fields must all match. Exclude codes with `--exclude-<field>` in either form.
+
+```sh
+python -m siso_ref010 query --country 153,225 --category 1-9 --exclude-country 0 --glob "F-16*"
+python -m siso_ref010 query "1.2.225.1.3.3.*" --exclude-extra 1-3 --glob "*Block*"
+```
+
+In v37 the first command returns 22 rows across the two countries. The
+second leaves only F-16C Block 50/52. Exclusions remove actual source codes.
+Use `--exclude-country 0` to drop generic rows. An excluded extra leaves
+parent rows eligible, which is why the second example also requires `Block`.
+
+Quote `--glob` patterns so the shell leaves them intact. Matching covers the
+whole description and ignores case. Use `*` for any number of characters,
+`?` for one and `[AB]` for A or B. A separate `--text` filter must also
+match if supplied. Filtering happens before pagination.
+
+In JSON, scalar filters keep their original values. A field with several
+codes or exclusions has sorted `include` and `exclude` arrays, with
+`include: null` for an open field. A glob puts both `glob` and the optional
+literal `text` inside `result.text`.
 
 ## Commands
 

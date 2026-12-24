@@ -104,8 +104,28 @@ to `query_entities()`. Omitted fields are wildcards. Zero is a real code.
 python -m siso_ref010 query "1.*.153" --text Tromp
 ```
 
-See the [Python wildcard examples](docs/api.md#wildcard-lookups) and
-[CLI wildcard examples](docs/cli.md#wildcard-lookups) for details.
+### More than one code
+
+Find F-16 descriptions in either of two countries. Keep categories 1 through
+9 and skip generic country-zero rows. In v37 this gives 22 matches.
+
+```python
+from siso_ref010 import SisoRef010API
+
+api = SisoRef010API.bundled(37)
+page = api.query_entities(country={153, 225}, category=range(1, 10), exclude_country=0, glob="F-16*")
+assert page.total == 22
+print(page.values[0].description)  # F-16A MLU
+```
+
+```sh
+python -m siso_ref010 query --country 153,225 --category 1-9 --exclude-country 0 --glob "F-16*"
+```
+
+Use `text="F-16"` for a literal substring anywhere in the row and
+`glob="F-16*"` for a description starting with F-16. Both ignore case.
+See the [Python filters](docs/api.md#combining-filters) and
+[CLI filters](docs/cli.md#combining-filters) for more examples.
 
 ## Common tasks
 

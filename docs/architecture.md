@@ -83,9 +83,17 @@ instance keeps its own mutable query caches.
 An alternate backend receives the edition inspector and an immutable query
 request and returns a count plus a page of source records. This lets another in-memory
 index or database implementation replace query execution without changing the
-public result model or CLI. Compare warm indexed queries with a record scan using
-`python -m tools.siso_ref010.benchmark_entity_queries`; its timings are local measurements,
-not performance guarantees.
+public result model or CLI.
+
+An `EntityQueryRequest` preserves the original scalar fields. For alternatives or
+exclusions, use `EntityCodeFilter.matches()` with `country=True` on the country
+field and `matches_range()` on source intervals. Rows ending before a filtered
+field qualify only when that field has no inclusion. Apply `request.substring`
+to the searchable row and `request.description_glob` to the description alone.
+Both are case-folded. Count each matching source row once before pagination.
+
+Compare warm indexed queries with an independent scan of scalar samples using
+`python -m tools.siso_ref010.benchmark_entity_queries`. Timings depend on the host.
 
 `SisoRef010API.warmup()` builds the selected query backend's indexes explicitly.
 The CLI's global `--warmup` flag does this in the same process before executing

@@ -636,3 +636,61 @@ def test_cli_summary_and_concise_output_explain_removed_and_recoded_values(
     assert "v1 -> v2" in capsys.readouterr().out
     assert main(["compare", "1", "2", "--detail", "summary", "--material-only"]) == 0
     assert "total changes" in capsys.readouterr().out
+
+
+def test_query_lists_spans_exclusions_and_globs(capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["--standard-version", "37", "--json", "query"]
+    assert (
+        main(
+            [
+                *args,
+                "--country",
+                "225,153,225",
+                "--category",
+                "1-3,3-9",
+                "--exclude-country",
+                "225",
+                "--glob",
+                "F-16*",
+            ]
+        )
+        == 0
+    )
+    result = json.loads(capsys.readouterr().out)["result"]
+    assert result["total"] == 1
+    assert result["values"][0]["description"] == "F-16A MLU"
+    assert result["country"] == {"include": [153, 225], "exclude": [225]}
+    assert result["category"] == {"include": list(range(1, 10)), "exclude": []}
+    assert result["text"] == {"glob": "F-16*", "text": None}
+
+    assert (
+        main(
+            [
+                *args,
+                "1.2.225.1.3.3.*",
+                "--exclude-extra",
+                "1-3",
+                "--glob",
+                "f-16? block *",
+                "--text",
+                "country 225",
+            ]
+        )
+        == 0
+    )
+    result = json.loads(capsys.readouterr().out)["result"]
+    assert result["total"] == 1
+    assert result["values"][0]["description"] == "F-16C Block 50/52"
+    assert result["extra"] == {"include": None, "exclude": [1, 2, 3]}
+    assert result["country"] == 225
+    assert result["text"] == {"glob": "f-16? block *", "text": "country 225"}
+
+
+@pytest.mark.parametrize("codes", ["1,", "1-2-3", "9-2", "1-999999999999999999999", "0,256"])
+def test_query_invalid_spans_use_json_errors(codes: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["--json", "query", "--text", "Tromp", "--exclude-extra", codes])
+    assert error.value.code == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "extra" in json.loads(captured.err)["error"]["message"]

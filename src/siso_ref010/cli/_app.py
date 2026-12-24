@@ -323,16 +323,24 @@ def _handle_api_command(command: str, args: argparse.Namespace, machine: bool, a
     elif command == "query":
         result = api.query_entities(
             pattern=args.pattern,
-            entity_kind=cast(int | None, args.entity_kind),
-            domain=cast(int | None, args.domain),
-            country=cast(int | None, args.country),
-            category=cast(int | None, args.category),
-            subcategory=cast(int | None, args.subcategory),
-            specific=cast(int | None, args.specific),
-            extra=cast(int | None, args.extra),
-            text=cast(str | None, args.text),
-            limit=None if args.limit == 0 else cast(int, args.limit),
-            offset=cast(int, args.offset),
+            entity_kind=args.entity_kind,
+            domain=args.domain,
+            country=args.country,
+            category=args.category,
+            subcategory=args.subcategory,
+            specific=args.specific,
+            extra=args.extra,
+            exclude_kind=args.exclude_kind,
+            exclude_domain=args.exclude_domain,
+            exclude_country=args.exclude_country,
+            exclude_category=args.exclude_category,
+            exclude_subcategory=args.exclude_subcategory,
+            exclude_specific=args.exclude_specific,
+            exclude_extra=args.exclude_extra,
+            text=args.text,
+            glob=args.glob,
+            limit=None if args.limit == 0 else args.limit,
+            offset=args.offset,
         )
         if machine:
             write_json_result(command, result)
@@ -449,10 +457,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Resolve presentation before argparse can fail. Respect subcommand overrides
     # and stop at '--', after which these spellings are positional data.
     requested_format = "text"
+    in_query = False
     for argument in arguments:
         if argument == "--":
             break
-        if argument in ("--json", "--text"):
+        if argument == "query":
+            in_query = True
+        # The query command reserves --text for the literal search term.
+        if argument == "--json" or (argument == "--text" and not in_query):
             requested_format = argument[2:]
     parser = build_parser(json_errors=requested_format == "json")
     args = parser.parse_args(arguments)

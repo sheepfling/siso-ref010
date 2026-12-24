@@ -119,8 +119,8 @@ assert [row.description for row in page.values] == ["Tromp Class", "F803 Tromp"]
   The order is kind, domain, country, category, subcategory, specific, extra.
 - You can also pass an `EntityType` or `EntityTypePrefix` directly. A prefix
   leaves the remaining fields open.
-- Choose one pattern or named numeric filters. Both accept `text`, `limit`
-  and `offset`. Text matches a case-insensitive substring, with no glob syntax.
+- Choose one pattern or named inclusions. Either accepts exclusions,
+  `text`, `glob`, `limit` and `offset`.
 - Zero selects code zero. A nonzero country also includes generic country-zero
   rows. Numeric filters match source ranges that contain the supplied value.
 
@@ -146,6 +146,46 @@ Both `page.kind` and `page.entity_kind` expose the filter. The serialized name
 remains `entity_kind`. A scalar entity row in `page.values` provides
 `row.entity` at its source depth. A range has no single code and returns
 `None`. Inspect `value_min` and `value_max` to choose a member.
+
+### Combining filters
+
+Use a set for alternatives and a Python `range` for consecutive codes.
+The stop value is exclusive, so `range(1, 10)` selects 1 through 9.
+Each field must match, but any value within that field will do.
+
+```python
+all_matches = api.query_entities(country={153, 225}, glob="F-16*")
+assert all_matches.total == 25  # Includes three generic fuel tanks in category 20.
+
+fighters = api.query_entities(country={153, 225}, category=range(1, 10), glob="F-16*")
+assert fighters.total == 22
+
+dutch = api.query_entities(country={153, 225}, exclude_country={0, 225}, glob="F-16*")
+assert [row.description for row in dutch.values] == ["F-16A MLU"]
+
+last_block = api.query_entities("1.2.225.1.3.3.*", exclude_extra=range(1, 4), glob="*Block*")
+assert [row.description for row in last_block.values] == ["F-16C Block 50/52"]
+```
+
+- All seven named fields accept one integer or an iterable of integers.
+  The query consumes each iterable once and keeps a snapshot of distinct
+  codes. An empty inclusion matches nothing. An empty exclusion skips nothing.
+- Prefix a field with `exclude_` to remove actual source codes. Use
+  `exclude_country=0` to remove generic rows, even with a nonzero country
+  filter. Excluding an extra leaves rows without an extra in the results.
+- A source range counts once if any code in it satisfies the inclusion and
+  survives the exclusions. Filtering precedes counting and pagination.
+  Rows keep their source order.
+- `text` searches for a literal substring in descriptions, paths and numbers.
+  `glob` matches the whole description. Use `*` for any number of characters,
+  `?` for one character and `[AB]` for either A or B. Both ignore case.
+  Supply both to require both matches.
+
+For annotations, import `EntityCodeInput` from `siso_ref010.api`.
+Scalar result filters remain integers, strings or `None`. A multi-code or
+excluded field carries an `EntityCodeFilter` with `include` and `exclude` sets.
+When using a glob, `page.text` carries an `EntityTextFilter` with `glob` and
+`text`. Both types are public in `siso_ref010.query_backend`.
 
 ### Browse codes and tables
 

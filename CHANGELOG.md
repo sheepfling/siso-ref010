@@ -17,9 +17,16 @@ This first stable release establishes the Python API baseline for `0.1.x`.
   `type(result) is tuple` checks with `isinstance(result, tuple)`.
 - Handle `invalid_review_filter` for unknown review filters. Earlier versions
   returned an empty page.
+- If you implement a query backend or inspect query filter metadata, handle
+  `EntityCodeFilter` for alternatives and exclusions, and `EntityTextFilter`
+  for globs. Both are in `siso_ref010.query_backend`. Existing scalar queries
+  keep their request layout, values and JSON shape.
 
 ### Changes
 
+- Query multiple codes, ranges and exclusions in any field. Use `glob="F-16*"`
+  or `--glob "F-16*"` for whole-description matching. Literal substring searches
+  continue to use `text` or `--text`.
 - Use `api.query_entities((1, None, 153))` or `query "1.*.153"` to match any
   domain. Omitting named fields continues to give the same wildcard behavior.
 - Accept separate numeric fields in `inspect entity`, `key` and `history --entity`.

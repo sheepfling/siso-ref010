@@ -5,11 +5,12 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from itertools import chain
 from pathlib import Path
 from typing import Final, NoReturn, get_args
 
 from .._version import __version__
-from ..api import Collection
+from ..api import Collection, EntityCodeInput
 from ..comparison import (
     ApplicationMigration,
     ChangeAction,
@@ -34,6 +35,26 @@ def entity_argument(parts: Sequence[str]) -> str | list[int]:
     if not all(part.isascii() and part.isdecimal() for part in parts):
         raise ValueError("Use one dotted code or separate unsigned decimal fields.")
     return [int(part) for part in parts]
+
+
+def _query_codes(token: str) -> EntityCodeInput:
+    """Parse inclusive spans lazily so the API can reject out-of-width codes early."""
+    try:
+        return int(token)
+    except ValueError:
+        pass
+    spans: list[range] = []
+    for item in token.split(","):
+        start, separator, end = item.strip().partition("-")
+        if not separator:
+            end = start
+        if not all(part.isascii() and part.isdecimal() for part in (start, end)):
+            raise argparse.ArgumentTypeError("Use a code, a comma list or inclusive ranges, e.g. 1,3-5.")
+        low, high = int(start), int(end)
+        if low > high:
+            raise argparse.ArgumentTypeError(f"Range {item} must be in ascending order.")
+        spans.append(range(low, high + 1))
+    return chain.from_iterable(spans)
 
 
 def list_example(collection: Collection) -> str:
@@ -128,9 +149,12 @@ def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
         "query",
         help="Find entity records by wildcard pattern, fields or text",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Omit any field for a wildcard. Zero is a value. Use a pattern or named numeric filters.",
+        description="Omit any field for a wildcard. Zero is a value. Choose a pattern or named fields."
+        "\nUse one code, comma lists (153,225) or inclusive ranges (1-9) for named fields."
+        "\nExclusions work with either form. Use --exclude-country 0 to skip generic rows.",
         epilog="Equivalent examples\n  %(prog)s --kind 1 --country 153 --text Tromp"
-        '\n  %(prog)s "1.*.153" --text Tromp',
+        '\n  %(prog)s "1.*.153" --text Tromp'
+        '\n\nMore filters\n  %(prog)s --country 153,225 --category 1-9 --exclude-country 225 --glob "F-16*"',
     )
     query.add_argument(
         "pattern",
@@ -138,14 +162,17 @@ def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
         help=f"Quote a dotted pattern with * for any field. Order: {', '.join(NAMES)}. "
         "Trailing fields are optional.",
     )
-    query.add_argument("--entity-kind", "--kind", type=int, help="DIS entity kind code")
-    query.add_argument("--domain", type=int, help="DIS domain code")
-    query.add_argument("--country", type=int, help="DIS country code, including generic country-zero rows")
-    query.add_argument("--category", type=int, help="DIS category code")
-    query.add_argument("--subcategory", type=int, help="DIS subcategory code")
-    query.add_argument("--specific", type=int, help="DIS specific code")
-    query.add_argument("--extra", type=int, help="DIS extra code")
-    query.add_argument("--text", help="Case-insensitive text in source descriptions or hierarchy paths")
+    for name in NAMES:
+        options = ["--entity-kind", "--kind"] if name == "kind" else [f"--{name}"]
+        help_text = f"DIS {name} codes"
+        if name == "country":
+            help_text += ", including generic country-zero rows"
+        query.add_argument(*options, type=_query_codes, metavar="CODES", help=help_text)
+        query.add_argument(
+            f"--exclude-{name}", type=_query_codes, metavar="CODES", help=f"Skip these {name} codes"
+        )
+    query.add_argument("--text", help="Literal substring of a description, path or codes (case-insensitive)")
+    query.add_argument("--glob", help='Whole description pattern, e.g. "F-16*" (case-insensitive)')
     query.add_argument("--limit", type=int, default=100, help="Maximum results, 0 means all")
     query.add_argument("--offset", type=int, default=0, help="Skip this many matching records")
     listing = commands.add_parser(
