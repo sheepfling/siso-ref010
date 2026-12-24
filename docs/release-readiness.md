@@ -1,4 +1,4 @@
-# MVP release readiness
+# Release readiness
 
 This page summarizes implementation checks and source terms a publisher must
 review. Passing code and packaging checks does not review the terms in the
@@ -55,13 +55,14 @@ also tests every edition and validates wheel and source-distribution installs of
 `python -m tools.ci --help` to see the CI profiles. To install the read-only Markdown check as a
 local commit hook, run `python -m pre_commit install` once.
 
-For a tagged release, run the release profile from the tagged commit:
+The package version comes from the Git tag. For the first stable release,
+run the release profile from a clean checkout of the tagged commit.
 
 ```sh
-python -m tools.ci release --release-version 0.1.0a0
+python -m tools.ci release --release-version 0.1.0
 ```
 
-The command requires an exact `0.1.0a0` or `v0.1.0a0` tag at `HEAD` and a
+The command requires an exact `0.1.0` or `v0.1.0` tag at `HEAD` and a
 clean working tree. It runs the full local gate, then checks the wheel and sdist
 filenames and installs both artifacts to confirm that package metadata and
 `siso_ref010.__version__` report the requested version. Do not use this profile
@@ -115,9 +116,12 @@ wider interoperability claims.
 
 ### API compatibility commitment
 
-The supported Python imports are listed in the Python API guide and exported by
-`siso_ref010.__all__`. CLI JSON has an outer envelope schema version, and
+Version `0.1.0` establishes the compatibility baseline for the `0.1.x` line.
+The [migration notes](../CHANGELOG.md#upgrading-from-010a0) document changes
+from the alpha. Each public module declares its exports in `__all__`.
+
+CLI JSON has an outer envelope schema version, and
 edition-diff projections carry their own schema version. These versioned
 contracts are the compatibility surface; increment the relevant schema version
-for incompatible serialized changes. The compatibility policy applies to the
-0.1.x release line and is documented in the Python API and CLI guides.
+for incompatible serialized changes. See the [Python API](api.md#models-and-diagnostics)
+and [CLI output](cli.md#output) contracts.

@@ -12,7 +12,6 @@ license-files = ["LICENSE", "SISO-DATA-NOTICE.txt"]
 dependencies = ["pydantic>=2.7,<3"]
 keywords = ["DIS", "entity-type", "SISO-REF-010", "simulation", "interoperability"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.11",

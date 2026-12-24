@@ -4,20 +4,20 @@ An independent, offline Python toolkit for SISO-REF-010 and DIS Entity Types.
 Choose a standard edition, look up or query its entity codes, inspect its
 enumerations, and compare changes across editions.
 
-This repository is in pre-release hardening. The Python code is MIT licensed.
+The Python code is MIT licensed.
 The bundled SISO XML keeps its own source terms. See the
 [provenance registry](src/siso_ref010/data/standards/PROVENANCE.json),
 [source notice](SISO-DATA-NOTICE.txt), and [release readiness](docs/release-readiness.md).
 
 ## Quick start
 
-Use Python 3.11 or newer. The numeric examples need a version newer than
-`0.1.0a0`. From a checkout, install with `python -m pip install .`. For a
-downloaded wheel, replace `.` with the path to the `.whl` file.
+Use Python 3.11 or newer. For the `0.1.0` release on PyPI, run
+`python -m pip install siso-ref010==0.1.0`.
 
-For published builds, `python -m pip install --upgrade --pre siso-ref010`
-includes pre-releases. Check your installed version with
-`python -m siso_ref010 --version`.
+From a checkout, run `python -m pip install .`. For a downloaded wheel, replace
+`.` with the path to the `.whl` file. Check the installed version with
+`python -m siso_ref010 --version`. If you're upgrading from `0.1.0a0`, see the
+[migration notes](CHANGELOG.md#upgrading-from-010a0).
 
 ### Look up a code
 

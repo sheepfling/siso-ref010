@@ -10,31 +10,32 @@ from tools.ci import _release_tag_matches_version, _release_worktree_is_clean
 from tools.siso_ref010.check_installed import _check_distribution_files, _check_distribution_version
 
 
-@pytest.mark.parametrize(
-    "filename",
-    ["siso_ref010-0.1.0a0-py3-none-any.whl", "siso_ref010-0.1.0a0.tar.gz"],
-)
-def test_release_artifact_filename_matches_expected_version(filename: str, tmp_path: Path) -> None:
-    distribution = tmp_path / filename
-
-    _check_distribution_version(distribution, "0.1.0a0")
-
-
-def test_release_artifact_filename_rejects_setuptools_scm_development_version(tmp_path: Path) -> None:
-    distribution = tmp_path / "siso_ref010-0.1.dev1+g1234567-py3-none-any.whl"
-
-    with pytest.raises(AssertionError, match="expected 0.1.0a0"):
-        _check_distribution_version(distribution, "0.1.0a0")
+@pytest.mark.parametrize("version", ["0.1.0a0", "0.1.0"])
+@pytest.mark.parametrize("suffix", ["-py3-none-any.whl", ".tar.gz"])
+def test_release_artifact_filename_matches_expected_version(
+    version: str, suffix: str, tmp_path: Path
+) -> None:
+    distribution = tmp_path / f"siso_ref010-{version}{suffix}"
+    _check_distribution_version(distribution, version)
 
 
-@pytest.mark.parametrize("tag", ["v0.1.0a0", "0.1.0a0"])
-def test_release_tag_must_name_expected_version(tag: str) -> None:
-    assert _release_tag_matches_version((tag,), "0.1.0a0")
+@pytest.mark.parametrize("version", ["0.1.0a0", "0.1.dev1+g1234567"])
+def test_stable_release_rejects_prerelease_artifacts(version: str, tmp_path: Path) -> None:
+    distribution = tmp_path / f"siso_ref010-{version}-py3-none-any.whl"
+
+    with pytest.raises(AssertionError, match=r"expected 0\.1\.0"):
+        _check_distribution_version(distribution, "0.1.0")
+
+
+@pytest.mark.parametrize("version", ["0.1.0a0", "0.1.0"])
+def test_release_tag_must_name_expected_version(version: str) -> None:
+    assert _release_tag_matches_version((version,), version)
+    assert _release_tag_matches_version((f"v{version}",), version)
 
 
 def test_release_tag_rejects_different_or_development_version() -> None:
-    assert not _release_tag_matches_version(("v0.1.0a1",), "0.1.0a0")
-    assert not _release_tag_matches_version(("v0.1.0a0.dev1",), "0.1.0a0")
+    assert not _release_tag_matches_version(("v0.1.0a0",), "0.1.0")
+    assert not _release_tag_matches_version(("v0.1.0.dev1",), "0.1.0")
 
 
 def test_release_profile_requires_a_clean_worktree() -> None:

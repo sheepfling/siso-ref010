@@ -387,9 +387,12 @@ read-only shallow copy, so nested objects can still change. If you used
 to update the mapping or pass it to a JSON encoder, use `dict(exc.context)`
 to get a writable copy.
 
-Within the `0.1.x` release line, the supported Python names, behavior, and
-documented result attributes remain compatible. Additive changes are allowed;
-an incompatible change requires a new minor version and migration notes. CLI
-JSON and edition-diff projections have separate `schema_version` fields. Their
+Version `0.1.0` sets the stable API baseline. See the
+[migration notes](../CHANGELOG.md#upgrading-from-010a0) for changes from the alpha.
+Within the `0.1.x` line, supported Python names, behavior and documented result
+attributes remain compatible. Additive changes are allowed. An incompatible
+change requires a new minor version and migration notes.
+
+CLI JSON and edition-diff projections have separate `schema_version` fields. Their
 field meanings and required structure remain stable within their schema
 version; consumers should ignore unknown additive fields.

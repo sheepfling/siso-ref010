@@ -1,18 +1,32 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
+
+This first stable release establishes the Python API baseline for `0.1.x`.
+
+### Upgrading from 0.1.0a0
+
+- Catch `TypeError` for missing or unexpected `EntityType` arguments. These calls
+  previously raised Pydantic `ValidationError`. Valid positional, keyword and
+  mixed calls still work.
+- Treat exception codes and contexts as read-only. Use `dict(exc.context)` when
+  you need a writable copy or a plain dictionary for JSON encoding.
+- When constructing `CatalogData` directly, use `siso_ref010.projection.DomainRow(kind, choice)`
+  for each domain row. Edition iteration, field tuples and domain rows now have
+  named fields. Indexing, tuple equality and unpacking still work. Replace exact
+  `type(result) is tuple` checks with `isinstance(result, tuple)`.
+- Handle `invalid_review_filter` for unknown review filters. Earlier versions
+  returned an empty page.
+
+### Changes
 
 - Accept separate numeric fields in `inspect entity`, `key` and `history --entity`.
   Show collection-specific `list` examples in help and error messages.
 - Walk through exact lookups, name searches, prefix choices and wire bytes in the
   quick start, Python examples and CLI guide.
-- Add named fields to edition iteration, entity and prefix tuples, and domain rows. Indexing, tuple equality and unpacking still work. Breaking change for direct typed construction of `CatalogData`. The `domain_rows` type now requires `siso_ref010.projection.DomainRow(kind, choice)`. Replace exact `type(result) is tuple` checks with `isinstance(result, tuple)`.
 - Read edition numbers lazily. Pass a tuple to `iter_editions` if later changes to a mutable version list should be ignored. Search hits now share source metadata with inspected values.
 - Expose named `SearchPath` and `QualifiedLabels` results from the catalog.
-- Reject unknown Python review filters with `invalid_review_filter` instead of silently returning an empty page. The CLI uses the same domains.
-- Breaking change for malformed `EntityType` calls. Native Python argument binding raises `TypeError` for missing or unexpected fields. Callers that handled only Pydantic `ValidationError` for these cases must also handle `TypeError`. Valid positional, keyword and mixed calls are unchanged.
 - Document public results in JSON Schema and validate model defaults.
-- Breaking change for callers that mutate exception diagnostics. Error codes and contexts are final, and the context mapping is read-only. Use `dict(exc.context)` to make a writable copy.
 - Report match status and depth on descriptions. Add `describe_exact()`,
   `iter_descriptions()`, typed hierarchy navigation and search source depth.
 - Accept numeric CLI fields, packed keys, wire hex and JSON Lines. Add
