@@ -3,123 +3,46 @@
 `SisoRef010API` is the main entry point. It returns frozen Pydantic models and
 does not print or exit the process.
 
-Each public module lists its supported imports in `__all__`. Start with
-`siso_ref010` for lookups and import specialized types from the relevant
-module. A type used by several modules needs only one supported public path.
+## Start with the data you have
 
-| What you need to annotate | Supported import |
-| --- | --- |
-| Lookup inputs and batch errors | `from siso_ref010 import EntityInput, EntityLookupError` |
-| Signed and unsigned packed keys | `from siso_ref010 import EntityKey` |
-| Pack index and edition records | `from siso_ref010.snapshots import SnapshotIndex, SnapshotEdition` |
-| Files accepted by the XML loaders | `from siso_ref010.parsing import PathInput` |
-| A source you implement | `from siso_ref010.sources import StandardSource` |
-| A query backend you implement | `from siso_ref010.query_backend import EntityQueryBackend` |
-| A returned description | `from siso_ref010.api import EntityDescription` |
-| A resolution and its status | `from siso_ref010.inspection import EntityResolution, ResolutionStatus` |
-| A comparison filter | `from siso_ref010.comparison import ComparisonScope` |
-
-Public parameter types, return types, attributes, aliases and their supported
-import paths are part of the compatibility contract. Incompatible changes to
-them are breaking changes. A public re-export remains supported even if the
-implementation lives in a private module. For example, import the CLI entry
-point with `from siso_ref010.cli import main`.
-
-Names outside `__all__` and modules prefixed with an underscore are internal
-to that import path. Ordinary dependency imports keep their conventional names.
-Use standard library and third-party types from their own public modules.
-
-Construct `EntityType` with all seven integers in wire order, by keyword
-or with a mix of both. Python raises `TypeError` for missing, extra or
-duplicate arguments. Handle `SisoRef010TypeError` for noninteger codes and
-`SisoRef010ValueError` for out-of-range codes. Use `EntityTypePrefix` for
-a partial path. Import `EntityPrefixFields` from `siso_ref010.models.entity`
-to annotate a dictionary of prefix keywords. Trailing omissions and explicit
-`None` have the same lookup depth, but only supplied keys appear in
-`model_dump(exclude_unset=True)`.
-
-## Named records and collection ownership
-
-The following results support named access, indexing and tuple unpacking.
-Use `isinstance(result, tuple)` if you need to recognize tuple subclasses.
-
-| Operation | Public type | Fields |
-| --- | --- | --- |
-| `SisoRef010API.iter_editions()` item | `siso_ref010.api.EditionAPI` | `version`, `api` |
-| `entity.as_tuple()` | `siso_ref010.models.entity.EntityFields` | Seven named DIS codes in wire order |
-| `prefix.as_tuple()` | `siso_ref010.models.entity.EntityPrefixValues` | Seven positions with omitted codes set to `None` |
-| `catalog.data.domain_rows` item | `siso_ref010.projection.DomainRow` | `kind`, `choice` |
-
-`iter_editions(versions=...)` reads the next version only when you request
-the next result. Pass a tuple of versions if you need a snapshot of a
-mutable input. Code that constructs `CatalogData` directly should supply
-`DomainRow(kind, choice)` for each domain row.
-
-For catalog searches, import `SearchPath` and `QualifiedLabels` from
-`siso_ref010.catalog`. Each value in `catalog.search_paths(query)` has
-`depth` and `labels`. For a complete entity, `catalog.qualified_labels(entity)`
-provides `legacy` and `display` text. These records also unpack in that order.
-
-Catalog indexes and inspector results are read-only snapshots. A search hit
-can share the original source model and its annotations with other results.
-Treat them as read-only, including Pydantic's field-tracking sets. The
-dictionary returned by `get_all_domains()` belongs to the caller and can
-be edited without changing the catalog.
-
-## Models and diagnostics
-
-Public Pydantic models describe their fields in `model_json_schema()`. Pass
-`mode="serialization", by_alias=True` to inspect the JSON output, including
-computed fields. A nullable field can still be required.
-
-Treat `SisoRef010Error.code` and `.context` as final. The context is a
-read-only shallow copy, so nested objects can still change. If you used
-to update the mapping or pass it to a JSON encoder, use `dict(exc.context)`
-to get a writable copy.
-
-Within the `0.1.x` release line, the supported Python names, behavior, and
-documented result attributes remain compatible. Additive changes are allowed;
-an incompatible change requires a new minor version and migration notes. CLI
-JSON and edition-diff projections have separate `schema_version` fields. Their
-field meanings and required structure remain stable within their schema
-version; consumers should ignore unknown additive fields.
+Choose one edition and reuse it. The examples below run in order with the
+bundled v37 data. If you already have the decoded numbers, pass a tuple or list
+in DIS order. Use named arguments when the field order is unfamiliar.
 
 ```python
 from siso_ref010 import SisoRef010API
 
-api = SisoRef010API()
-fields = (1, 3, 153, 6, 4, 2, 0)
-entity = api.describe(fields)
-print(entity.description)
+api = SisoRef010API.bundled(37)
+aircraft = api.describe((1, 2, 225, 1, 3, 3, 4))
+print(aircraft.description)  # F-16C Block 50/52
+assert aircraft.is_exact
 ```
 
-## Start with the data you have
-
-Use a list or tuple for ordered fields or an `EntityType` for named fields. Both forms
-use the same DIS field widths. The following examples use the same entity.
+The same lookup with named fields gives you a reusable `EntityType` in
+`named.entity`.
 
 ```python
-from siso_ref010 import EntityType, SisoRef010API
-
-api = SisoRef010API.bundled(37)
-code = EntityType(kind=1, domain=3, country=153, category=6, subcategory=4, specific=2, extra=0)
-details = api.describe(code)
-assert api.describe_key(code.to_key()) == details
-assert api.describe_bytes(code.to_bytes()) == details
-assert api.describe("1.3.153.6.4.2.0") == details
-assert (
-    api.describe_fields(kind=1, domain=3, country=153, category=6, subcategory=4, specific=2, extra=0)
-    == details
+named = api.describe_fields(
+    kind=1,
+    domain=2,
+    country=225,
+    category=1,
+    subcategory=3,
+    specific=3,
+    extra=4,
 )
+assert named == aircraft
+assert api.describe_key(named.entity.to_key()) == aircraft
+assert api.describe_bytes(named.entity.to_bytes()) == aircraft
 ```
 
 | Input | How to use it |
 | --- | --- |
-| Seven fields in DIS order | `api.describe((1, 3, 153, 6, 4, 2, 0))` |
+| Dotted text | `api.describe("1.2.225.1.3.3.4")` |
 | Signed or unsigned 64-bit packed key | `api.describe_key(key)` |
 | Eight bytes in network order | `api.describe_bytes(data)` |
 | Contiguous prefix | `api.resolve_entity((1, 3, 153))` |
-| Choices below a prefix | `api.choices("categories", (1, 3, 153))` |
+| Choices below a prefix | `api.children((1, 3, 153))` |
 | Independent fields | `api.query_entities(country=153, category=6)` |
 | Enumeration UID and value | `api.resolve_enumeration_value(4, 1)` |
 
@@ -139,6 +62,10 @@ The short description can be the last known ancestor. In v37 both codes below
 show the same ship. Only the second has an unrecognized nonzero extra.
 
 ```python
+from siso_ref010 import EntityType
+
+code = EntityType(1, 3, 153, 6, 4, 2, 0)
+details = api.describe(code)
 unknown = api.describe((1, 3, 153, 6, 4, 2, 255))
 assert details.description == unknown.description == "F803 Tromp"
 assert details.unspecified_components == ("extra",)
@@ -147,8 +74,8 @@ assert unknown.matched_depth == 6 and not unknown.is_exact
 assert api.describe_exact((1, 2, 225, 1, 3, 3, 4)).is_exact
 ```
 
-`describe_exact()` raises `entity_not_exact` for unknown or unspecified
-fields. Errors for invalid inputs and ambiguous source rows remain distinct.
+`describe_exact()` raises `SisoRef010ValueError` with code `entity_not_exact`
+for unknown or unspecified fields. Errors for invalid inputs and ambiguous source rows remain distinct.
 Exact means the edition resolves all seven fields. This can include a defined
 zero, a generic country row, a range or a cross-reference. For the source rows
 and match modes use `api.resolve_entity(code)`.
@@ -173,12 +100,92 @@ even if resolution failed. Check `result.status` before relying on a match.
 Explanations expose the same model as `explanation.typed_entity`. The dotted
 `result.code` and `explanation.entity` strings remain available.
 
-Use `query_entities(kind=1, country=153)` to skip intermediate fields.
+### Wildcard lookups
+
+Use `query_entities()` to find matching source rows. Pass only the
+fields you know. In this example, kind and country are fixed but domain can
+be anything. All three forms return the same page.
+
+```python
+page = api.query_entities(kind=1, country=153, text="Tromp")
+assert page == api.query_entities((1, None, 153), text="Tromp")
+assert page == api.query_entities("1.*.153", text="Tromp")
+assert [row.description for row in page.values] == ["Tromp Class", "F803 Tromp"]
+```
+
+- Omit a keyword or pass `None` to leave that field unconstrained.
+- For ordered input, pass one to seven numbers with `None` for gaps, or use
+  `*` for an entire dotted field. Omitted trailing fields are wildcards.
+  The order is kind, domain, country, category, subcategory, specific, extra.
+- You can also pass an `EntityType` or `EntityTypePrefix` directly. A prefix
+  leaves the remaining fields open.
+- Choose one pattern or named inclusions. Either accepts exclusions,
+  `text`, `glob`, `limit` and `offset`.
+- Zero selects code zero. A nonzero country also includes generic country-zero
+  rows. Numeric filters match source ranges that contain the supplied value.
+
+A wildcard also admits rows that end before that field. For example, the
+following pattern returns the F-16C parent **and** its four variants.
+Use `children()` for just the choices one level down.
+
+```python
+family = api.query_entities("1.2.225.1.3.3.*")
+assert family.total == 5
+assert len(api.children((1, 2, 225, 1, 3, 3)).items) == 4
+assert api.query_entities("1.2.225.1.3.3.0").total == 0
+```
+
+Use `api.query_entities("*", limit=10)` to browse the first ten rows.
+`page.total` counts all matches. If `page.truncated` is true, repeat the
+filters with `offset=page.offset + page.returned` and a positive limit.
+The default page size is 100. Use `limit=None` for all matches or `limit=0`
+for a count only.
+
 The original `entity_kind` keyword still works. Supply only one spelling.
 Both `page.kind` and `page.entity_kind` expose the filter. The serialized name
 remains `entity_kind`. A scalar entity row in `page.values` provides
 `row.entity` at its source depth. A range has no single code and returns
 `None`. Inspect `value_min` and `value_max` to choose a member.
+
+### Combining filters
+
+Use a set for alternatives and a Python `range` for consecutive codes.
+The stop value is exclusive, so `range(1, 10)` selects 1 through 9.
+Each field must match, but any value within that field will do.
+
+```python
+all_matches = api.query_entities(country={153, 225}, glob="F-16*")
+assert all_matches.total == 25  # Includes three generic fuel tanks in category 20.
+
+fighters = api.query_entities(country={153, 225}, category=range(1, 10), glob="F-16*")
+assert fighters.total == 22
+
+dutch = api.query_entities(country={153, 225}, exclude_country={0, 225}, glob="F-16*")
+assert [row.description for row in dutch.values] == ["F-16A MLU"]
+
+last_block = api.query_entities("1.2.225.1.3.3.*", exclude_extra=range(1, 4), glob="*Block*")
+assert [row.description for row in last_block.values] == ["F-16C Block 50/52"]
+```
+
+- All seven named fields accept one integer or an iterable of integers.
+  The query consumes each iterable once and keeps a snapshot of distinct
+  codes. An empty inclusion matches nothing. An empty exclusion skips nothing.
+- Prefix a field with `exclude_` to remove actual source codes. Use
+  `exclude_country=0` to remove generic rows, even with a nonzero country
+  filter. Excluding an extra leaves rows without an extra in the results.
+- A source range counts once if any code in it satisfies the inclusion and
+  survives the exclusions. Filtering precedes counting and pagination.
+  Rows keep their source order.
+- `text` searches for a literal substring in descriptions, paths and numbers.
+  `glob` matches the whole description. Use `*` for any number of characters,
+  `?` for one character and `[AB]` for either A or B. Both ignore case.
+  Supply both to require both matches.
+
+For annotations, import `EntityCodeInput` from `siso_ref010.api`.
+Scalar result filters remain integers, strings or `None`. A multi-code or
+excluded field carries an `EntityCodeFilter` with `include` and `exclude` sets.
+When using a glob, `page.text` carries an `EntityTextFilter` with `glob` and
+`text`. Both types are public in `siso_ref010.query_backend`.
 
 ### Browse codes and tables
 
@@ -216,6 +223,10 @@ selects by UID in the current edition. All three forms expose `.status`,
 `is_exact` to false. Missing or ambiguous matches return `None` for `.match`.
 
 ```python
+pdu = api.resolve_enumeration("DIS-PDU Type", 1)
+if pdu.match is not None:
+    print(pdu.match.description)  # Entity State
+
 table = api.find_enumeration_tables("DIS-PDU Type")[0]
 by_uid = api.resolve_enumeration(table.uid, 1)
 assert by_uid == api.resolve_enumeration(table, 1)
@@ -247,14 +258,14 @@ Pass `exact=True` for the policy of `describe_exact()`. See the
 
 ## Choose an edition
 
-The default is the newest bundled edition. List editions, select one, or use a
-custom XML source:
+The default is the newest bundled edition. You can list editions without
+loading them and select one explicitly.
 
 ```python
 available = SisoRef010API.bundled_versions()
 editions = SisoRef010API.bundled_editions()
-api = SisoRef010API.bundled(35)
-custom = SisoRef010API.from_xml("./SISO-REF-010.xml")
+older = SisoRef010API.bundled(35)
+print(older.info().data_version)  # SISO-REF-010-v35
 ```
 
 `bundled_versions()` and `bundled_editions()` read the packaged index only; each
@@ -264,6 +275,7 @@ and parses one edition. `api.inspector` exposes source records and diagnostics;
 methods that enumerate values may materialize and filter the selected source
 collection before applying a result limit.
 
+To load your own XML file, use `SisoRef010API.from_xml(path)`.
 `SisoRef010API.from_source(source, version)` loads an edition through a
 `StandardSource`. `iter_editions(versions=...)` constructs an API for each
 selected edition and is intended for cross-edition work, not lightweight version
@@ -275,7 +287,7 @@ discovery.
 | --- | --- |
 | Describe an entity code | `api.describe(code)` |
 | Resolve a full code or prefix | `api.resolve_entity(code)` |
-| Filter by independent DIS fields | `api.query_entities(country=153, text="Tromp")` |
+| Wildcard lookup | `api.query_entities(country=153, text="Tromp")` |
 | Search entity descriptions | `api.search("F803")` (defaults to 100 hits) |
 | List valid hierarchy choices | `api.choices(collection, prefix)` |
 | Explain the source rows behind a code | `api.explain_entity(code)` |
@@ -378,3 +390,89 @@ Entity fields use distinct integer `NewType` aliases such as `KindCode` and
 
 Package errors inherit from familiar `ValueError`, `TypeError`, or `IndexError`
 classes and include a stable error code and structured context.
+
+## Public imports and compatibility
+
+Each public module lists its supported imports in `__all__`. Start with
+`siso_ref010` for lookups and import specialized types from the relevant
+module. A type used by several modules needs only one supported public path.
+
+| What you need to annotate | Supported import |
+| --- | --- |
+| Lookup inputs and batch errors | `from siso_ref010 import EntityInput, EntityLookupError` |
+| Signed and unsigned packed keys | `from siso_ref010 import EntityKey` |
+| Pack index and edition records | `from siso_ref010.snapshots import SnapshotIndex, SnapshotEdition` |
+| Files accepted by the XML loaders | `from siso_ref010.parsing import PathInput` |
+| A source you implement | `from siso_ref010.sources import StandardSource` |
+| A query backend you implement | `from siso_ref010.query_backend import EntityQueryBackend` |
+| A returned description | `from siso_ref010.api import EntityDescription` |
+| A resolution and its status | `from siso_ref010.inspection import EntityResolution, ResolutionStatus` |
+| A comparison filter | `from siso_ref010.comparison import ComparisonScope` |
+
+Public parameter types, return types, attributes, aliases and their supported
+import paths are part of the compatibility contract. Incompatible changes to
+them are breaking changes. A public re-export remains supported even if the
+implementation lives in a private module. For example, import the CLI entry
+point with `from siso_ref010.cli import main`.
+
+Names outside `__all__` and modules prefixed with an underscore are internal
+to that import path. Ordinary dependency imports keep their conventional names.
+Use standard library and third-party types from their own public modules.
+
+Construct `EntityType` with all seven integers in wire order, by keyword
+or with a mix of both. Python raises `TypeError` for missing, extra or
+duplicate arguments. Handle `SisoRef010TypeError` for noninteger codes and
+`SisoRef010ValueError` for out-of-range codes. Use `EntityTypePrefix` for
+a partial path. Import `EntityPrefixFields` from `siso_ref010.models.entity`
+to annotate a dictionary of prefix keywords. Trailing omissions and explicit
+`None` have the same lookup depth, but only supplied keys appear in
+`model_dump(exclude_unset=True)`.
+
+## Named records and collection ownership
+
+The following results support named access, indexing and tuple unpacking.
+Use `isinstance(result, tuple)` if you need to recognize tuple subclasses.
+
+| Operation | Public type | Fields |
+| --- | --- | --- |
+| `SisoRef010API.iter_editions()` item | `siso_ref010.api.EditionAPI` | `version`, `api` |
+| `entity.as_tuple()` | `siso_ref010.models.entity.EntityFields` | Seven named DIS codes in wire order |
+| `prefix.as_tuple()` | `siso_ref010.models.entity.EntityPrefixValues` | Seven positions with omitted codes set to `None` |
+| `catalog.data.domain_rows` item | `siso_ref010.projection.DomainRow` | `kind`, `choice` |
+
+`iter_editions(versions=...)` reads the next version only when you request
+the next result. Pass a tuple of versions if you need a snapshot of a
+mutable input. Code that constructs `CatalogData` directly should supply
+`DomainRow(kind, choice)` for each domain row.
+
+For catalog searches, import `SearchPath` and `QualifiedLabels` from
+`siso_ref010.catalog`. Each value in `catalog.search_paths(query)` has
+`depth` and `labels`. For a complete entity, `catalog.qualified_labels(entity)`
+provides `legacy` and `display` text. These records also unpack in that order.
+
+Catalog indexes and inspector results are read-only snapshots. A search hit
+can share the original source model and its annotations with other results.
+Treat them as read-only, including Pydantic's field-tracking sets. The
+dictionary returned by `get_all_domains()` belongs to the caller and can
+be edited without changing the catalog.
+
+## Models and diagnostics
+
+Public Pydantic models describe their fields in `model_json_schema()`. Pass
+`mode="serialization", by_alias=True` to inspect the JSON output, including
+computed fields. A nullable field can still be required.
+
+Treat `SisoRef010Error.code` and `.context` as final. The context is a
+read-only shallow copy, so nested objects can still change. If you used
+to update the mapping or pass it to a JSON encoder, use `dict(exc.context)`
+to get a writable copy.
+
+Version `0.1.0` sets the stable API baseline. See the
+[migration notes](../CHANGELOG.md#upgrading-from-010a0) for changes from the alpha.
+Within the `0.1.x` line, supported Python names, behavior and documented result
+attributes remain compatible. Additive changes are allowed. An incompatible
+change requires a new minor version and migration notes.
+
+CLI JSON and edition-diff projections have separate `schema_version` fields. Their
+field meanings and required structure remain stable within their schema
+version; consumers should ignore unknown additive fields.

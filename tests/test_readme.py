@@ -1,9 +1,11 @@
-"""Keep the README examples aligned with the public package entry points."""
+"""Run the README and Python guides against the public package entry points."""
 
 import ast
 import re
 from pathlib import Path
 from typing import Final
+
+import pytest
 
 import siso_ref010
 
@@ -41,9 +43,9 @@ _PUBLIC_API: Final[frozenset[str]] = frozenset(
 )
 
 
-def _python_examples() -> tuple[str, ...]:
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    return tuple(re.findall(r"```python\n(.*?)\n```", readme, flags=re.DOTALL))
+def _python_examples(document: str = "README.md") -> list[str]:
+    text = (Path(__file__).resolve().parents[1] / document).read_text(encoding="utf-8")
+    return re.findall(r"```python\n(.*?)\n```", text, flags=re.DOTALL)
 
 
 def test_top_level_exports_are_the_supported_api() -> None:
@@ -69,8 +71,22 @@ def test_readme_python_examples_import_public_names() -> None:
         assert hasattr(siso_ref010, name), f"README imports missing name: {name}"
 
 
-def test_readme_python_examples_execute() -> None:
+def test_readme_python_examples_execute_independently(capsys: pytest.CaptureFixture[str]) -> None:
     for index, example in enumerate(_python_examples(), start=1):
         namespace: dict[str, object] = {"__name__": f"readme_example_{index}"}
         code = compile(ast.parse(example), f"README.md Python example {index}", "exec")
         exec(code, namespace)
+    output = capsys.readouterr().out
+    assert "F-16C Block 50/52\nTrue" in output
+    assert "1.3.153.6.4.2.0 F803 Tromp" in output
+    assert "4 F-16C Block 50/52" in output
+    assert "(1, 3, 153, 6, 1) Tromp Class\n(1, 3, 153, 6, 4, 2) F803 Tromp" in output
+
+
+@pytest.mark.parametrize("guide", ["docs/api.md", "docs/consumer-integration.md"])
+def test_guide_examples_run_in_order(guide: str) -> None:
+    examples = _python_examples(guide)
+    assert examples
+    namespace: dict[str, object] = {"__name__": "guide"}
+    for index, example in enumerate(examples, start=1):
+        exec(compile(example, f"{guide} Python example {index}", "exec"), namespace)

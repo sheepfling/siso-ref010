@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import sys
+from collections.abc import Sequence
+from itertools import chain
 from pathlib import Path
-from typing import NoReturn, get_args
+from typing import Final, NoReturn, get_args
 
 from .._version import __version__
-from ..api import Collection
+from ..api import Collection, EntityCodeInput
 from ..comparison import (
     ApplicationMigration,
     ChangeAction,
@@ -18,7 +21,45 @@ from ..comparison import (
     SemanticMeaning,
 )
 from ..inspection import DiagnosticSeverity, EditionValueKind
+from ..models._fields import NAMES
 from ._output import write_json_error
+
+_EXAMPLE: Final[str] = "1 2 225 1 3 3 4"
+_CODE_HELP: Final[str] = f"Dotted code or seven decimal fields: {' '.join(NAMES)}"
+
+
+def entity_argument(parts: Sequence[str]) -> str | list[int]:
+    """Leave dotted text intact and pass separate fields to the API at their original depth."""
+    if len(parts) == 1:
+        return parts[0]
+    if not all(part.isascii() and part.isdecimal() for part in parts):
+        raise ValueError("Use one dotted code or separate unsigned decimal fields.")
+    return [int(part) for part in parts]
+
+
+def _query_codes(token: str) -> EntityCodeInput:
+    """Parse inclusive spans lazily so the API can reject out-of-width codes early."""
+    try:
+        return int(token)
+    except ValueError:
+        pass
+    spans: list[range] = []
+    for item in token.split(","):
+        start, separator, end = item.strip().partition("-")
+        if not separator:
+            end = start
+        if not all(part.isascii() and part.isdecimal() for part in (start, end)):
+            raise argparse.ArgumentTypeError("Use a code, a comma list or inclusive ranges, e.g. 1,3-5.")
+        low, high = int(start), int(end)
+        if low > high:
+            raise argparse.ArgumentTypeError(f"Range {item} must be in ascending order.")
+        spans.append(range(low, high + 1))
+    return chain.from_iterable(spans)
+
+
+def list_example(collection: Collection) -> str:
+    """Show exactly the parents required for the selected collection."""
+    return " ".join(["list", collection.value, *_EXAMPLE.split()[: collection.parent_count]])
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -60,9 +101,12 @@ def _output_options(
 
 def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
     parser = _ArgumentParser(
+        # Older argparse versions display __main__.py for a module invocation.
+        prog="python -m siso_ref010" if Path(sys.argv[0]).name == "__main__.py" else None,
         description="Look up DIS Entity Types and inspect SISO-REF-010 editions offline.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="Examples\n  %(prog)s describe 1 3 153 6 4 2 0\n  %(prog)s query --kind 1 --country 153"
+        epilog=f"Examples\n  %(prog)s describe {_EXAMPLE}\n  %(prog)s search 'F803 Tromp'"
+        '\n  %(prog)s query "1.*.153" --text Tromp'
         "\n  %(prog)s inspect tables --query 'PDU Type'\n  %(prog)s list categories 1 3 153"
         "\n\nPython API: from siso_ref010 import SisoRef010API",
     )
@@ -84,12 +128,10 @@ def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
         "describe",
         help="Describe a seven-field entity type",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="Examples\n  %(prog)s 1.3.153.6.4.2.0\n  %(prog)s 1 3 153 6 4 2 0 --qualified"
+        epilog=f"Examples\n  %(prog)s {_EXAMPLE} --exact\n  %(prog)s 1.3.153.6.4.2.0 --qualified"
         "\n  %(prog)s --wire 0103009906040200\n  %(prog)s --jsonl < entities.jsonl",
     )
-    describe.add_argument(
-        "entity", nargs="*", help="Dotted code or kind domain country category subcategory specific extra"
-    )
+    describe.add_argument("entity", nargs="*", help=_CODE_HELP)
     inputs = describe.add_mutually_exclusive_group()
     inputs.add_argument("--key", help="Signed, unsigned or hexadecimal packed key")
     inputs.add_argument("--wire", help="Eight network-order bytes in hexadecimal")
@@ -103,33 +145,58 @@ def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
     search = commands.add_parser("search", help="Search descriptions (case-insensitive substring)")
     search.add_argument("query")
     search.add_argument("--limit", type=int, default=20, help="Maximum results, 0 means all (default: 20)")
-    query = commands.add_parser("query", help="Filter entity records by code fields and description text")
-    query.add_argument("--entity-kind", "--kind", type=int, help="DIS entity kind code")
-    query.add_argument("--domain", type=int, help="DIS domain code")
-    query.add_argument("--country", type=int, help="DIS country code")
-    query.add_argument("--category", type=int, help="DIS category code")
-    query.add_argument("--subcategory", type=int, help="DIS subcategory code")
-    query.add_argument("--specific", type=int, help="DIS specific code")
-    query.add_argument("--extra", type=int, help="DIS extra code")
-    query.add_argument("--text", help="Case-insensitive text in source descriptions or hierarchy paths")
+    query = commands.add_parser(
+        "query",
+        help="Find entity records by wildcard pattern, fields or text",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Omit any field for a wildcard. Zero is a value. Choose a pattern or named fields."
+        "\nUse one code, comma lists (153,225) or inclusive ranges (1-9) for named fields."
+        "\nExclusions work with either form. Use --exclude-country 0 to skip generic rows.",
+        epilog="Equivalent examples\n  %(prog)s --kind 1 --country 153 --text Tromp"
+        '\n  %(prog)s "1.*.153" --text Tromp'
+        '\n\nMore filters\n  %(prog)s --country 153,225 --category 1-9 --exclude-country 225 --glob "F-16*"',
+    )
+    query.add_argument(
+        "pattern",
+        nargs="?",
+        help=f"Quote a dotted pattern with * for any field. Order: {', '.join(NAMES)}. "
+        "Trailing fields are optional.",
+    )
+    for name in NAMES:
+        options = ["--entity-kind", "--kind"] if name == "kind" else [f"--{name}"]
+        help_text = f"DIS {name} codes"
+        if name == "country":
+            help_text += ", including generic country-zero rows"
+        query.add_argument(*options, type=_query_codes, metavar="CODES", help=help_text)
+        query.add_argument(
+            f"--exclude-{name}", type=_query_codes, metavar="CODES", help=f"Skip these {name} codes"
+        )
+    query.add_argument("--text", help="Literal substring of a description, path or codes (case-insensitive)")
+    query.add_argument("--glob", help='Whole description pattern, e.g. "F-16*" (case-insensitive)')
     query.add_argument("--limit", type=int, default=100, help="Maximum results, 0 means all")
     query.add_argument("--offset", type=int, default=0, help="Skip this many matching records")
-    listing = commands.add_parser("list", help="List choices beneath a parent prefix")
+    listing = commands.add_parser(
+        "list",
+        help="List choices beneath a parent prefix",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Examples\n"
+        + "\n".join(f"  {parser.prog} {list_example(collection)}" for collection in Collection),
+    )
     listing.add_argument("collection", choices=tuple(Collection))
     listing.add_argument(
         "parents",
         nargs="*",
         type=int,
-        help="Required parents: kind domain country category subcategory specific",
+        help=f"Supply only the preceding fields in order: {', '.join(NAMES[:-1])}",
     )
     key = commands.add_parser("key", help="Encode an entity or decode a decimal/0x 64-bit key")
-    key.add_argument("value")
-    key.add_argument("--decode", action="store_true")
+    key.add_argument("value", nargs="+", help=_CODE_HELP)
+    key.add_argument("--decode", action="store_true", help="Decode one decimal or 0x-prefixed key")
     info = commands.add_parser("info", help="Source, version and actual catalog counts")
     versions = commands.add_parser("versions", help="List bundled SISO-REF-010 editions")
     history = commands.add_parser("history", help="Inspect one entity or enumeration value across editions")
     history_target = history.add_mutually_exclusive_group(required=True)
-    history_target.add_argument("--entity", help="Seven-field entity code, for example 1.3.153.6.4.2.0")
+    history_target.add_argument("--entity", nargs="+", help=_CODE_HELP)
     history_target.add_argument("--enum-uid", type=int, help="Enumeration table UID")
     history.add_argument("--value", type=int, help="Enumeration value (requires --enum-uid)")
     history.add_argument("--versions", nargs="+", type=int, help="Editions to inspect; defaults to all")
@@ -229,7 +296,7 @@ def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
     uuid_lookup = inspection.add_parser("uuid", help="Find source values by UUID")
     uuid_lookup.add_argument("uuid")
     entity = inspection.add_parser("entity", help="Explain the hierarchy path for one entity code")
-    entity.add_argument("entity")
+    entity.add_argument("entity", nargs="+", help="Dotted code or one to seven decimal fields in DIS order")
     dump = commands.add_parser("dump", help="Write original XML bytes from bundled editions")
     dump.add_argument("version", nargs="?", type=int, help="Edition number to write to stdout or --output")
     dump.add_argument("--all", action="store_true", help="Write every bundled edition")

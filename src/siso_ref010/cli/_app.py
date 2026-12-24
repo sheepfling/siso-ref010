@@ -36,7 +36,7 @@ from ..models.entity import EntityTypePrefix
 from ..reporting import render_markdown, render_terminal
 from ..sources import BUNDLED_STANDARD_SOURCE
 from . import _describe
-from ._arguments import build_parser
+from ._arguments import build_parser, entity_argument
 from ._output import write_json_error, write_json_result
 from ._schema import error_type
 from ._text import (
@@ -255,7 +255,7 @@ def _inspect_result(action: str, args: argparse.Namespace, api: SisoRef010API) -
     if action == "uuid":
         return inspector.uuid_results(cast(str, args.uuid))
     if action == "entity":
-        return api.explain_entity(cast(str, args.entity))
+        return api.explain_entity(entity_argument(args.entity))
     raise ValueError(f"Unknown inspect action: {action}")
 
 
@@ -322,16 +322,25 @@ def _handle_api_command(command: str, args: argparse.Namespace, machine: bool, a
             )
     elif command == "query":
         result = api.query_entities(
-            entity_kind=cast(int | None, args.entity_kind),
-            domain=cast(int | None, args.domain),
-            country=cast(int | None, args.country),
-            category=cast(int | None, args.category),
-            subcategory=cast(int | None, args.subcategory),
-            specific=cast(int | None, args.specific),
-            extra=cast(int | None, args.extra),
-            text=cast(str | None, args.text),
-            limit=None if args.limit == 0 else cast(int, args.limit),
-            offset=cast(int, args.offset),
+            pattern=args.pattern,
+            entity_kind=args.entity_kind,
+            domain=args.domain,
+            country=args.country,
+            category=args.category,
+            subcategory=args.subcategory,
+            specific=args.specific,
+            extra=args.extra,
+            exclude_kind=args.exclude_kind,
+            exclude_domain=args.exclude_domain,
+            exclude_country=args.exclude_country,
+            exclude_category=args.exclude_category,
+            exclude_subcategory=args.exclude_subcategory,
+            exclude_specific=args.exclude_specific,
+            exclude_extra=args.exclude_extra,
+            text=args.text,
+            glob=args.glob,
+            limit=None if args.limit == 0 else args.limit,
+            offset=args.offset,
         )
         if machine:
             write_json_result(command, result)
@@ -370,7 +379,7 @@ def _handle_command(command: str, args: argparse.Namespace, machine: bool) -> Li
         if args.value is not None and args.enum_uid is None:
             raise ValueError("history --value requires --enum-uid")
         if args.entity is not None:
-            result = SisoRef010API.entity_history(args.entity, versions=args.versions)
+            result = SisoRef010API.entity_history(entity_argument(args.entity), versions=args.versions)
         else:
             result = SisoRef010API.enumeration_history(
                 cast(int, args.enum_uid), args.value, versions=args.versions
@@ -382,7 +391,12 @@ def _handle_command(command: str, args: argparse.Namespace, machine: bool) -> Li
     elif command == "compare":
         _handle_compare(args, command, machine)
     elif command == "key":
-        encoding = decode_key(cast(str, args.value)) if args.decode else encode_entity(cast(str, args.value))
+        if args.decode:
+            if len(args.value) != 1:
+                raise ValueError("Use key --decode with one packed key.")
+            encoding = decode_key(args.value[0])
+        else:
+            encoding = encode_entity(entity_argument(args.value))
         if machine:
             write_json_result(command, encoding)
         else:
@@ -443,10 +457,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Resolve presentation before argparse can fail. Respect subcommand overrides
     # and stop at '--', after which these spellings are positional data.
     requested_format = "text"
+    in_query = False
     for argument in arguments:
         if argument == "--":
             break
-        if argument in ("--json", "--text"):
+        if argument == "query":
+            in_query = True
+        # The query command reserves --text for the literal search term.
+        if argument == "--json" or (argument == "--text" and not in_query):
             requested_format = argument[2:]
     parser = build_parser(json_errors=requested_format == "json")
     args = parser.parse_args(arguments)

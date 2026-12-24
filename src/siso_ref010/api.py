@@ -6,13 +6,13 @@ JSON-safe views. Use `ReferenceCatalog` and `EntityTypeXmlParser` for lower-leve
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import date as Date
 from enum import StrEnum
 from functools import lru_cache
-from itertools import islice
+from itertools import islice, repeat
 from pathlib import Path
-from typing import Annotated, ClassVar, Final, Literal, NamedTuple, Self, cast, overload
+from typing import Annotated, ClassVar, Final, Literal, NamedTuple, Self, TypeAlias, cast, overload
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
@@ -37,9 +37,13 @@ from .models.codes import EntityFieldCode, EntityKey, KindCode
 from .models.entity import EntityFields, EntityInput, EntityType, EntityTypePrefix
 from .parsing import PathInput
 from .query_backend import (
+    EntityCodeFilter,
+    EntityCodeSelection,
+    EntityFieldFilters,
     EntityQueryBackend,
     EntityQueryPage,
     EntityQueryRequest,
+    EntityTextFilter,
     MappingEntityQueryBackend,
 )
 from .snapshots import available_snapshot_editions
@@ -54,6 +58,7 @@ __all__ = [
     "Choices",
     "Collection",
     "EditionAPI",
+    "EntityCodeInput",
     "EntityDescription",
     "EntityEncoding",
     "EntityExplanation",
@@ -78,6 +83,9 @@ __all__ = [
     "decode_key",
     "encode_entity",
 ]
+
+
+EntityCodeInput: TypeAlias = int | Iterable[int]
 
 
 class _ResultModel(BaseModel):
@@ -268,23 +276,127 @@ class SearchResults(_ResultModel):
         return len(self.hits) < self.total
 
 
+def _pattern_field(name: str, part: str) -> int | None:
+    token = part.strip()
+    if token == "*":
+        return None
+    try:
+        if not token.isascii() or not token.isdecimal():
+            raise ValueError
+        return int(token)
+    except ValueError as exc:
+        raise SisoRef010ValueError(
+            f"Use an unsigned decimal number or * for {name} in a query pattern.",
+            code="invalid_entity_pattern",
+            context={"field": name, "value": part},
+        ) from exc
+
+
+def _query_pattern(pattern: EntityInput | Sequence[int | None]) -> Sequence[int | None]:
+    """Normalize wildcard positions before applying the usual query field bounds."""
+    if isinstance(pattern, (EntityType, EntityTypePrefix)):
+        return pattern.as_tuple()
+    if not isinstance(pattern, str) and not is_field_sequence(pattern):
+        raise SisoRef010TypeError(
+            "Use a dotted query pattern or a sequence of integers and None.",
+            code="invalid_entity_pattern_type",
+            context={"received_type": type(pattern).__name__},
+        )
+
+    length = pattern.count(".") + 1 if isinstance(pattern, str) else len(pattern)
+    if not 1 <= length <= len(NAMES):
+        raise SisoRef010ValueError(
+            "A query pattern takes one to seven fields. Use * to match everything.",
+            code="invalid_entity_pattern",
+            context={"received": length, "maximum": len(NAMES)},
+        )
+    if isinstance(pattern, str):
+        pattern = [_pattern_field(name, part) for name, part in zip(NAMES, pattern.split("."), strict=False)]
+    return (*pattern, *repeat(None, len(NAMES) - length))
+
+
+def _query_code(name: str, value: object, maximum: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= maximum:
+        raise SisoRef010ValueError(
+            f"{name} must be an integer from 0 through {maximum}",
+            code="invalid_entity_query_field",
+            context={"field": name, "value": value, "minimum": 0, "maximum": maximum},
+        )
+    return value
+
+
+def _query_codes(name: str, values: EntityCodeInput, maximum: int) -> frozenset[int]:
+    if isinstance(values, (str, bytes, bytearray, memoryview)) or not isinstance(values, Iterable):
+        return frozenset({_query_code(name, values, maximum)})
+    return frozenset(_query_code(name, code, maximum) for code in values)
+
+
+def _query_field(
+    name: str,
+    include: EntityCodeInput | None,
+    exclude: EntityCodeInput | None,
+    pattern: Sequence[int | None] | None,
+) -> EntityCodeSelection:
+    index = NAMES.index("kind" if name == "entity_kind" else name)
+    maximum = LIMITS[index]
+    if pattern is not None:
+        if include is not None:
+            raise SisoRef010ValueError(
+                "Use either a query pattern or named numeric filters.",
+                code="conflicting_entity_filters",
+            )
+        include = pattern[index]
+    rejected = (
+        _query_codes(f"exclude_{NAMES[index]}", exclude, maximum) if exclude is not None else frozenset[int]()
+    )
+    if include is None:
+        return EntityCodeFilter(exclude=rejected) if rejected else None
+    if pattern is not None or isinstance(include, int):
+        code = _query_code(name, include, maximum)
+        return EntityCodeFilter(include=frozenset({code}), exclude=rejected) if rejected else code
+    return EntityCodeFilter(include=_query_codes(name, include, maximum), exclude=rejected)
+
+
+def _query_text(name: str, value: object) -> str | None:
+    if value is not None and not isinstance(value, str):
+        raise SisoRef010TypeError(
+            f"{name} must be a string or None",
+            code=f"invalid_entity_query_{name}",
+            context={"received_type": type(value).__name__, "expected": "str or None"},
+        )
+    return value
+
+
 class EntityQueryResults(_ResultModel):
     """A page of source entity records matching structured field filters."""
 
     title: Annotated[str, Field(description="Edition title declared by the source.")]
     date: Annotated[str, Field(description="Publication date declared by the source.")]
     entity_kind: Annotated[
-        int | None, Field(description="Entity kind selected by the query, or null for all kinds.")
+        EntityCodeSelection, Field(description="Entity kind selected by the query, or null for all kinds.")
     ]
-    domain: Annotated[int | None, Field(description="Filter on the domain code, or null for any value.")]
-    country: Annotated[int | None, Field(description="Filter on the country code, or null for any value.")]
-    category: Annotated[int | None, Field(description="Filter on the category code, or null for any value.")]
+    domain: Annotated[
+        EntityCodeSelection, Field(description="Filter on the domain code, or null for any value.")
+    ]
+    country: Annotated[
+        EntityCodeSelection, Field(description="Filter on the country code, or null for any value.")
+    ]
+    category: Annotated[
+        EntityCodeSelection, Field(description="Filter on the category code, or null for any value.")
+    ]
     subcategory: Annotated[
-        int | None, Field(description="Filter on the subcategory code, or null for any value.")
+        EntityCodeSelection, Field(description="Filter on the subcategory code, or null for any value.")
     ]
-    specific: Annotated[int | None, Field(description="Filter on the specific code, or null for any value.")]
-    extra: Annotated[int | None, Field(description="Filter on the extra code, or null for any value.")]
-    text: Annotated[str | None, Field(description="Text filter applied alongside numeric entity fields.")]
+    specific: Annotated[
+        EntityCodeSelection, Field(description="Filter on the specific code, or null for any value.")
+    ]
+    extra: Annotated[
+        EntityCodeSelection, Field(description="Filter on the extra code, or null for any value.")
+    ]
+    text: Annotated[
+        str | EntityTextFilter | None,
+        Field(description="Text filter applied alongside numeric entity fields."),
+    ]
     total: Annotated[int, Field(description="Number of matches before pagination or limiting.")]
     values: Annotated[
         tuple[EditionValue, ...], Field(description="Matching source records included in this response.")
@@ -295,7 +407,7 @@ class EntityQueryResults(_ResultModel):
     offset: Annotated[int, Field(description="Number of matching records skipped before this page.")]
 
     @property
-    def kind(self) -> int | None:
+    def kind(self) -> EntityCodeSelection:
         """The kind filter, also available under the original entity_kind name."""
         return self.entity_kind
 
@@ -940,63 +1052,69 @@ class SisoRef010API:
 
     def query_entities(
         self,
+        pattern: EntityInput | Sequence[int | None] | None = None,
         *,
-        kind: int | None = None,
-        entity_kind: int | None = None,
-        domain: int | None = None,
-        country: int | None = None,
-        category: int | None = None,
-        subcategory: int | None = None,
-        specific: int | None = None,
-        extra: int | None = None,
+        kind: EntityCodeInput | None = None,
+        entity_kind: EntityCodeInput | None = None,
+        domain: EntityCodeInput | None = None,
+        country: EntityCodeInput | None = None,
+        category: EntityCodeInput | None = None,
+        subcategory: EntityCodeInput | None = None,
+        specific: EntityCodeInput | None = None,
+        extra: EntityCodeInput | None = None,
+        exclude_kind: EntityCodeInput | None = None,
+        exclude_domain: EntityCodeInput | None = None,
+        exclude_country: EntityCodeInput | None = None,
+        exclude_category: EntityCodeInput | None = None,
+        exclude_subcategory: EntityCodeInput | None = None,
+        exclude_specific: EntityCodeInput | None = None,
+        exclude_extra: EntityCodeInput | None = None,
         text: str | None = None,
+        glob: str | None = None,
         limit: int | None = 100,
         offset: int = 0,
     ) -> EntityQueryResults:
         """Filter source entity records by any combination of code fields and text.
 
-        Field filters are independent, so callers can filter on country without
-        also specifying kind or domain. Numeric range rows match when the
-        requested field value falls within the source range. Country-zero rows
-        match a nonzero country filter because the standard uses them as generic
-        country entries.
+        Omit a field or pass None for a wildcard. For example, all three forms
+        below select kind 1 and country 153 across every domain.
+
+        ``query_entities(kind=1, country=153)``, ``query_entities((1, None, 153))``
+        and ``query_entities("1.*.153")`` are equivalent. Choose either a pattern
+        or named inclusions. Both accept exclusions, text, glob, limit and offset.
+
+        Supply one code or an iterable of alternatives per named field, such as
+        country={153, 225} or category=range(1, 10). Exclusions remove actual
+        codes, so exclude_country=0 drops generic rows. Empty inclusions match
+        nothing. A range row appears once if any selected code survives.
+
+        Text is a literal substring of the description, hierarchy or codes.
+        Glob matches the whole description using shell wildcards. Both are
+        case-insensitive. When supplied together, both must match.
+
+        A wildcard imposes no constraint, even on rows that end before that
+        field. Zero is a supplied value. Nonzero country filters also match
+        generic country-zero rows. Numeric filters match inclusive source ranges.
         """
-        if kind is not None:
-            if entity_kind is not None:
-                raise SisoRef010ValueError(
-                    "Use either kind or entity_kind, not both.", code="duplicate_kind_filter"
-                )
-            entity_kind = kind
-        request = EntityQueryRequest(
-            entity_kind=entity_kind,
-            domain=domain,
-            country=country,
-            category=category,
-            subcategory=subcategory,
-            specific=specific,
-            extra=extra,
-            text=text,
-            limit=limit,
-            offset=offset,
-        )
-        names = NAMES if kind is not None else ("entity_kind", *NAMES[1:])
-        for name, value, maximum in zip(names, request.fields, LIMITS, strict=True):
-            if value is not None and (
-                isinstance(value, bool)
-                or not isinstance(cast(object, value), int)
-                or not 0 <= value <= maximum
-            ):
-                raise SisoRef010ValueError(
-                    f"{name} must be an integer from 0 through {maximum}",
-                    code="invalid_entity_query_field",
-                    context={"field": name, "value": value, "minimum": 0, "maximum": maximum},
-                )
-        if text is not None and not isinstance(cast(object, text), str):
-            raise SisoRef010TypeError(
-                "text must be a string or None",
-                code="invalid_entity_query_text",
-                context={"received_type": type(text).__name__, "expected": "str or None"},
+        if kind is not None and entity_kind is not None:
+            raise SisoRef010ValueError(
+                "Use either kind or entity_kind, not both.", code="duplicate_kind_filter"
             )
+        positions = _query_pattern(pattern) if pattern is not None else None
+        fields = EntityFieldFilters(
+            entity_kind=_query_field("kind", kind, exclude_kind, positions)
+            if entity_kind is None
+            else _query_field("entity_kind", entity_kind, exclude_kind, positions),
+            domain=_query_field("domain", domain, exclude_domain, positions),
+            country=_query_field("country", country, exclude_country, positions),
+            category=_query_field("category", category, exclude_category, positions),
+            subcategory=_query_field("subcategory", subcategory, exclude_subcategory, positions),
+            specific=_query_field("specific", specific, exclude_specific, positions),
+            extra=_query_field("extra", extra, exclude_extra, positions),
+        )
+        text = _query_text("text", text)
+        glob = _query_text("glob", glob)
+        search = EntityTextFilter(glob=glob, text=text) if glob is not None else text
         invalid_limit = isinstance(limit, bool) or (
             limit is not None and (not isinstance(cast(object, limit), int) or limit < 0)
         )
@@ -1015,18 +1133,19 @@ class SisoRef010API:
 
         inspector = self.inspector
         standard = inspector.standard
+        request = EntityQueryRequest(*fields, text=search, limit=limit, offset=offset)
         page = self._query_backend.query(inspector, request)
         return EntityQueryResults(
             title=standard.title,
             date=standard.date.isoformat() if standard.date is not None else "",
-            entity_kind=entity_kind,
-            domain=domain,
-            country=country,
-            category=category,
-            subcategory=subcategory,
-            specific=specific,
-            extra=extra,
-            text=text,
+            entity_kind=fields.entity_kind,
+            domain=fields.domain,
+            country=fields.country,
+            category=fields.category,
+            subcategory=fields.subcategory,
+            specific=fields.specific,
+            extra=fields.extra,
+            text=search,
             total=page.total,
             values=page.values,
             limit=limit,

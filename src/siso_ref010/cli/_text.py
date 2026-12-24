@@ -373,7 +373,8 @@ def print_inspect_text(action: str, result: BaseModel) -> None:
     elif isinstance(result, EntityExplanation):
         resolution = result.resolution
         print("ENTITY INSPECTION")
-        print(f"### {result.description}")
+        if result.description:
+            print(result.description)
         print(f"Requested code: `{result.entity}`")
         if resolution.is_prefix:
             print(f"{resolution.human_outcome} — {resolution.matched_depth} of 7 components")
@@ -383,8 +384,7 @@ def print_inspect_text(action: str, result: BaseModel) -> None:
                 f"{resolution.requested_depth} supplied components matched"
             )
         if resolution.matched_path:
-            labels = [value.description for value in resolution.matched_path if value.description]
-            print(f"Matched hierarchy: {' / '.join(labels) if labels else '<source labels unavailable>'}")
+            print(f"Matched hierarchy: {result.qualified_description or '<source labels unavailable>'}")
         for component in resolution.not_supplied_components:
             print(f"Trailing {component.title()} component: Not supplied")
         if result.resolution.unspecified_components:

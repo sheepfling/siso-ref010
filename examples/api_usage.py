@@ -1,36 +1,29 @@
-"""Run from the repository root after installing: python -m examples.api_usage"""
+"""Run from the checkout with `python -m examples.api_usage` after installation."""
 
-from siso_ref010 import EntityLookupError, EntityType, SisoRef010API, decode_key, encode_entity
+from siso_ref010 import SisoRef010API
 
 
 def main() -> None:
     api = SisoRef010API()
-    fields = (1, 3, 153, 6, 4, 2, 0)
-    details = api.describe(fields)
-    print(details.display_description, details.status.value, details.matched_depth)
-    resolution = api.resolve_entity(fields)
-    print(resolution.human_outcome)
-    assert api.describe(resolution.entity) == details
+    print(f"Edition: {api.info().data_version}")
 
-    for hit in api.search("F803", limit=10).hits:
-        print(f"{hit.entity} (depth {hit.source_depth}): {hit.description}")
-    categories = api.categories(kind=1, domain=4, country=153)
-    assert categories == api.children((1, 4, 153))
-    print(tuple(choice.description for choice in categories.items))
-    for table in api.enumeration_tables("PDU Type"):
-        print(table.uid, table.name)
+    # A decoder can pass its seven integer fields directly.
+    aircraft = api.describe((1, 2, 225, 1, 3, 3, 4))
+    print(f"{aircraft.entity}: {aircraft.description} ({aircraft.status.value})")
 
-    encoding = encode_entity(details.entity)
-    assert api.describe_key(encoding.key) == details
-    assert api.describe_bytes(encoding.wire_bytes) == details
-    assert decode_key(encoding.key).entity == details.entity
+    # Start with a prefix when the last field is missing.
+    print("Available F-16C variants:")
+    for choice in api.children((1, 2, 225, 1, 3, 3)).items:
+        print(f"  {choice.value}: {choice.description}")
 
-    inputs = [details.entity, EntityType(1, 2, 225, 1, 3, 3, 4)]
-    for result in api.iter_descriptions(inputs, exact=True, errors="collect"):
-        if isinstance(result, EntityLookupError):
-            print(result.index, result.code, result.message)
-        else:
-            print(result.description)
+    # A name search gives you the code. Check how much of it matched.
+    for hit in api.search("F803 Tromp").hits:
+        ship = api.describe(hit.entity)
+        print(f"{ship.entity}: {ship.display_description} ({ship.matched_depth}/7 fields matched)")
+
+    # Read an eight-byte Entity Type field from a packet.
+    wire = bytes.fromhex("010200e101030304")
+    print(f"From bytes: {api.describe_bytes(wire).description}")
 
 
 if __name__ == "__main__":

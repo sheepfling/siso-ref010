@@ -1,5 +1,6 @@
 import json
 import pathlib
+import sys
 from io import StringIO
 
 import pytest
@@ -34,6 +35,53 @@ def test_key(capsys: pytest.CaptureFixture[str]) -> None:
     assert "Entity: 1.2.225.7.8.7.1" in capsys.readouterr().out
     assert main(["key", "--decode", "0xffffffffffffffff"]) == 0
     assert "Entity: 255.255.65535.255.255.255.255" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "command,code",
+    [
+        (["key"], "1.2.225.1.3.3.4"),
+        (["history", "--versions", "37", "--entity"], "1.2.225.1.3.3.4"),
+        (["inspect", "entity"], "1.3.153"),
+        (["inspect", "entity"], "1.3.153.6.4.2.0"),
+    ],
+)
+def test_numeric_and_dotted_cli_inputs_agree(
+    command: list[str], code: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main([*command, code, "--json"]) == 0
+    dotted = capsys.readouterr()
+    assert main([*command, *code.split("."), "--json"]) == 0
+    assert capsys.readouterr() == dotted
+
+
+def test_prefix_inspection_omits_empty_heading(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["inspect", "entity", "1", "3", "153"]) == 0
+    output = capsys.readouterr().out
+    assert "Resolved prefix — 3 of 7 components" in output
+    assert "###" not in output
+
+
+@pytest.mark.parametrize(
+    "args,hint",
+    [
+        (["describe", "1", "3", "153"], "inspect entity"),
+        (["key", "--decode", "1", "2"], "one packed key"),
+        (["inspect", "entity", "1.3", "153"], "decimal"),
+        (["list", "domains"], "list domains 1"),
+        (["list", "extras", "1", "2"], "list extras 1 2 225 1 3 3"),
+        (["list", "kinds", "1"], "list kinds"),
+    ],
+)
+def test_usage_errors_suggest_the_relevant_command(
+    args: list[str], hint: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main([*args, "--json"])
+    assert exc.value.code == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert hint in json.loads(captured.err)["error"]["message"]
 
 
 @pytest.mark.parametrize(
@@ -148,11 +196,51 @@ def test_help_points_to_the_public_python_api(capsys: pytest.CaptureFixture[str]
     assert "from siso_ref010 import SisoRef010API" in capsys.readouterr().out
 
 
+def test_module_help_shows_runnable_list_examples(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["siso_ref010/__main__.py"])
+    with pytest.raises(SystemExit) as exc:
+        main(["list", "--help"])
+    assert exc.value.code == 0
+    output = capsys.readouterr().out
+    assert "python -m siso_ref010 list kinds\n" in output
+    assert "python -m siso_ref010 list domains 1\n" in output
+    assert "python -m siso_ref010 list extras 1 2 225 1 3 3\n" in output
+
+
 def test_query_text_filter_coexists_with_json_output(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--standard-version", "37", "query", "--text", "F803 Tromp", "--limit", "1", "--json"]) == 0
     result = json.loads(capsys.readouterr().out)["result"]
     assert result["total"] >= 1
     assert "F803 Tromp" in result["values"][0]["description"]
+
+
+def test_query_pattern_matches_named_cli_filters(capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["--standard-version", "37", "query"]
+    page = ["--text", "Tromp", "--limit", "1", "--offset", "1", "--json"]
+    assert main([*args, "--kind", "1", "--country", "153", *page]) == 0
+    named = capsys.readouterr()
+    assert main([*args, "1.*.153", *page]) == 0
+    assert capsys.readouterr() == named
+    result = json.loads(named.out)["result"]
+    assert result["total"] == 2 and result["values"][0]["description"] == "F803 Tromp"
+    assert result["domain"] is None and result["entity_kind"] == 1
+
+
+def test_query_help_and_wildcard_errors(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as help_exit:
+        main(["query", "--help"])
+    assert help_exit.value.code == 0
+    help_text = capsys.readouterr().out
+    assert "wildcard" in help_text and "1.*.153" in help_text
+    for command, pattern in [("describe", "1.*.153"), ("query", "1..153")]:
+        with pytest.raises(SystemExit) as error:
+            main([command, pattern, "--json"])
+        assert error.value.code == 2
+        captured = capsys.readouterr()
+        assert not captured.out
+        assert "query" in json.loads(captured.err)["error"]["message"]
 
 
 def test_inspect_diagnostics_groups_by_default_and_lists_details_on_request(
@@ -548,3 +636,61 @@ def test_cli_summary_and_concise_output_explain_removed_and_recoded_values(
     assert "v1 -> v2" in capsys.readouterr().out
     assert main(["compare", "1", "2", "--detail", "summary", "--material-only"]) == 0
     assert "total changes" in capsys.readouterr().out
+
+
+def test_query_lists_spans_exclusions_and_globs(capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["--standard-version", "37", "--json", "query"]
+    assert (
+        main(
+            [
+                *args,
+                "--country",
+                "225,153,225",
+                "--category",
+                "1-3,3-9",
+                "--exclude-country",
+                "225",
+                "--glob",
+                "F-16*",
+            ]
+        )
+        == 0
+    )
+    result = json.loads(capsys.readouterr().out)["result"]
+    assert result["total"] == 1
+    assert result["values"][0]["description"] == "F-16A MLU"
+    assert result["country"] == {"include": [153, 225], "exclude": [225]}
+    assert result["category"] == {"include": list(range(1, 10)), "exclude": []}
+    assert result["text"] == {"glob": "F-16*", "text": None}
+
+    assert (
+        main(
+            [
+                *args,
+                "1.2.225.1.3.3.*",
+                "--exclude-extra",
+                "1-3",
+                "--glob",
+                "f-16? block *",
+                "--text",
+                "country 225",
+            ]
+        )
+        == 0
+    )
+    result = json.loads(capsys.readouterr().out)["result"]
+    assert result["total"] == 1
+    assert result["values"][0]["description"] == "F-16C Block 50/52"
+    assert result["extra"] == {"include": None, "exclude": [1, 2, 3]}
+    assert result["country"] == 225
+    assert result["text"] == {"glob": "f-16? block *", "text": "country 225"}
+
+
+@pytest.mark.parametrize("codes", ["1,", "1-2-3", "9-2", "1-999999999999999999999", "0,256"])
+def test_query_invalid_spans_use_json_errors(codes: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["--json", "query", "--text", "Tromp", "--exclude-extra", codes])
+    assert error.value.code == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "extra" in json.loads(captured.err)["error"]["message"]

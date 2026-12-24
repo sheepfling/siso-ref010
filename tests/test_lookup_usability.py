@@ -106,6 +106,54 @@ def test_kind_alias_and_query_result_reuse(api: SisoRef010API) -> None:
         api.query_entities(kind=False)
 
 
+def test_wildcards_leave_gaps_without_padding_source_rows(api: SisoRef010API) -> None:
+    named = api.query_entities(kind=1, country=153, text="Tromp")
+    assert [row.description for row in named.values] == ["Tromp Class", "F803 Tromp"]
+    assert named == api.query_entities((1, None, 153), text="Tromp")
+    assert named == api.query_entities("1.*.153", text="Tromp")
+    assert named == api.query_entities(pattern="1.*.153.*.*.*.*", text="Tromp")
+    assert named.domain is None and named.extra is None
+    assert api.query_entities("1.*.153.*.*.*.0", text="Tromp").total == 0
+    assert api.query_entities("*", limit=2) == api.query_entities(limit=2)
+    assert api.query_entities("*.2.*.*.*.*.4", text="F-16C Block").values[0].entity == EntityType(
+        1, 2, 225, 1, 3, 3, 4
+    )
+
+
+def test_wildcard_prefix_includes_the_parent_and_explicit_zero_is_distinct(api: SisoRef010API) -> None:
+    parent = EntityTypePrefix.from_values((1, 2, 225, 1, 3, 3))
+    page = api.query_entities("1.2.225.1.3.3.*")
+    assert page == api.query_entities(parent) == api.query_entities(parent.values)
+    assert page.total == 5 and page.values[0].entity == parent
+    assert len(api.children(parent).items) == 4
+    assert api.query_entities(parent.to_entity()).total == 0
+    assert api.query_entities("1.2.225.1.3.3.0") == api.query_entities(parent.to_entity())
+
+
+@pytest.mark.parametrize("pattern", ["", "1..153", "1.2*", "*.-1", "1.+2", "1.２", "1.2.3.4.5.6.7.*", ()])
+def test_bad_patterns_do_not_turn_into_broader_queries(
+    api: SisoRef010API, pattern: str | tuple[int, ...]
+) -> None:
+    with pytest.raises(SisoRef010ValueError) as exc:
+        api.query_entities(pattern)
+    assert exc.value.code == "invalid_entity_pattern"
+
+
+def test_pattern_boundaries(api: SisoRef010API) -> None:
+    with pytest.raises(SisoRef010ValueError) as exc:
+        api.query_entities("1.*.65536")
+    assert exc.value.code == "invalid_entity_query_field"
+    assert exc.value.context["field"] == "country"
+    with pytest.raises(SisoRef010ValueError, match="domain"):
+        api.query_entities([None, True])
+    with pytest.raises(SisoRef010TypeError):
+        api.query_entities(b"123")
+    with pytest.raises(SisoRef010ValueError, match="pattern"):
+        api.query_entities("1.*", country=0)
+    with pytest.raises(SisoRef010ValueError, match="query_entities"):
+        api.describe("1.*.153")
+
+
 def test_batch_order_errors_and_duplicates(api: SisoRef010API) -> None:
     details = api.describe(_TROMP)
     assert api.describe_many([]) == ()

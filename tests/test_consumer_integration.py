@@ -2,8 +2,18 @@
 
 import pytest
 
+from examples import api_usage
 from examples.entity_type_consumer import main
 from siso_ref010 import SisoRef010API
+
+
+def test_api_tour_shows_the_match_and_the_unspecified_field(capsys: pytest.CaptureFixture[str]) -> None:
+    api_usage.main()
+    output = capsys.readouterr().out
+    assert "1.2.225.1.3.3.4: F-16C Block 50/52 (exact)" in output
+    assert "4: F-16C Block 50/52" in output
+    assert "F803 Tromp / Unspecified extra (6/7 fields matched)" in output
+    assert "From bytes: F-16C Block 50/52" in output
 
 
 def test_default_example_reports_edition_resolution_and_bytes(capsys: pytest.CaptureFixture[str]) -> None:
