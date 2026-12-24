@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from typing import Annotated, ClassVar, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..api import EntityDescription
 
@@ -20,6 +20,14 @@ class _DescriptionLine(_LineModel):
     schema_version: Literal[1] = JSON_SCHEMA_VERSION
     command: Literal["describe"] = "describe"
     index: Annotated[int, Field(ge=0, description="Zero-based position of the input line.")]
+
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def _require_integer_version(cls, value: object) -> int:
+        # Some Pydantic versions match True and 1.0 to Literal[1] even in strict mode.
+        if type(value) is not int:
+            raise ValueError("schema_version must be an integer")
+        return value
 
 
 class ErrorDetail(_LineModel):

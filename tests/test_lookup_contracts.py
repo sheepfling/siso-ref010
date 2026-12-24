@@ -265,11 +265,27 @@ def test_json_line_variants_exclude_contradictory_states(api: SisoRef010API) -> 
         {**header, "result": result, "index": -1},
         {**header, "result": result, "index": "0"},
         {**header, "result": result, "command": "query"},
+        {**header, "result": result, "unexpected_field": True},
+        {**header, "error": error, "schema_verison": None},
         {**header, "error": error, "schema_version": 2},
         {**header, "error": {"message": "missing details"}},
     ):
         with pytest.raises(ValidationError):
             response.validate_python(invalid)
+
+
+@pytest.mark.parametrize("version", [True, 1.0])
+def test_json_line_schema_version_requires_an_integer(version: bool | float) -> None:
+    record = {
+        "schema_version": version,
+        "command": "describe",
+        "index": 0,
+        "error": {"code": "bad_code", "type": "ValueError", "message": "Invalid code", "context": {}},
+    }
+    with pytest.raises(ValidationError, match="schema_version"):
+        DescribeFailure.model_validate(record)
+    with pytest.raises(ValidationError, match="schema_version"):
+        DescribeFailure.model_validate_json(json.dumps(record))
 
 
 def test_validation_helpers(api: SisoRef010API) -> None:
