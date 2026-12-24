@@ -216,6 +216,33 @@ def test_query_text_filter_coexists_with_json_output(capsys: pytest.CaptureFixtu
     assert "F803 Tromp" in result["values"][0]["description"]
 
 
+def test_query_pattern_matches_named_cli_filters(capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["--standard-version", "37", "query"]
+    page = ["--text", "Tromp", "--limit", "1", "--offset", "1", "--json"]
+    assert main([*args, "--kind", "1", "--country", "153", *page]) == 0
+    named = capsys.readouterr()
+    assert main([*args, "1.*.153", *page]) == 0
+    assert capsys.readouterr() == named
+    result = json.loads(named.out)["result"]
+    assert result["total"] == 2 and result["values"][0]["description"] == "F803 Tromp"
+    assert result["domain"] is None and result["entity_kind"] == 1
+
+
+def test_query_help_and_wildcard_errors(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as help_exit:
+        main(["query", "--help"])
+    assert help_exit.value.code == 0
+    help_text = capsys.readouterr().out
+    assert "wildcard" in help_text and "1.*.153" in help_text
+    for command, pattern in [("describe", "1.*.153"), ("query", "1..153")]:
+        with pytest.raises(SystemExit) as error:
+            main([command, pattern, "--json"])
+        assert error.value.code == 2
+        captured = capsys.readouterr()
+        assert not captured.out
+        assert "query" in json.loads(captured.err)["error"]["message"]
+
+
 def test_inspect_diagnostics_groups_by_default_and_lists_details_on_request(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

@@ -85,7 +85,7 @@ def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
         description="Look up DIS Entity Types and inspect SISO-REF-010 editions offline.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=f"Examples\n  %(prog)s describe {_EXAMPLE}\n  %(prog)s search 'F803 Tromp'"
-        "\n  %(prog)s query --kind 1 --country 153"
+        '\n  %(prog)s query "1.*.153" --text Tromp'
         "\n  %(prog)s inspect tables --query 'PDU Type'\n  %(prog)s list categories 1 3 153"
         "\n\nPython API: from siso_ref010 import SisoRef010API",
     )
@@ -124,10 +124,23 @@ def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
     search = commands.add_parser("search", help="Search descriptions (case-insensitive substring)")
     search.add_argument("query")
     search.add_argument("--limit", type=int, default=20, help="Maximum results, 0 means all (default: 20)")
-    query = commands.add_parser("query", help="Filter entity records by code fields and description text")
+    query = commands.add_parser(
+        "query",
+        help="Find entity records by wildcard pattern, fields or text",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Omit any field for a wildcard. Zero is a value. Use a pattern or named numeric filters.",
+        epilog="Equivalent examples\n  %(prog)s --kind 1 --country 153 --text Tromp"
+        '\n  %(prog)s "1.*.153" --text Tromp',
+    )
+    query.add_argument(
+        "pattern",
+        nargs="?",
+        help=f"Quote a dotted pattern with * for any field. Order: {', '.join(NAMES)}. "
+        "Trailing fields are optional.",
+    )
     query.add_argument("--entity-kind", "--kind", type=int, help="DIS entity kind code")
     query.add_argument("--domain", type=int, help="DIS domain code")
-    query.add_argument("--country", type=int, help="DIS country code")
+    query.add_argument("--country", type=int, help="DIS country code, including generic country-zero rows")
     query.add_argument("--category", type=int, help="DIS category code")
     query.add_argument("--subcategory", type=int, help="DIS subcategory code")
     query.add_argument("--specific", type=int, help="DIS specific code")

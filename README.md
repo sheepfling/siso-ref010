@@ -78,6 +78,35 @@ for choice in api.children((1, 2, 225, 1, 3, 3)).items:
 4 F-16C Block 50/52
 ```
 
+### Wildcard lookups
+
+Know the kind and country but missing the domain? Pass just the fields you
+know. This finds both Tromp records across all domains in v37.
+
+```python
+from siso_ref010 import SisoRef010API
+
+api = SisoRef010API.bundled(37)
+page = api.query_entities(kind=1, country=153, text="Tromp")
+for row in page.values:
+    print(row.hierarchy_codes, row.description)
+```
+
+```text
+(1, 3, 153, 6, 1) Tromp Class
+(1, 3, 153, 6, 4, 2) F803 Tromp
+```
+
+For ordered fields, use `(1, None, 153)` or `"1.*.153"` as the first argument
+to `query_entities()`. Omitted fields are wildcards. Zero is a real code.
+
+```sh
+python -m siso_ref010 query "1.*.153" --text Tromp
+```
+
+See the [Python wildcard examples](docs/api.md#wildcard-lookups) and
+[CLI wildcard examples](docs/cli.md#wildcard-lookups) for details.
+
 ## Common tasks
 
 | Starting point | Python | After `python -m siso_ref010` |
@@ -89,7 +118,7 @@ for choice in api.children((1, 2, 225, 1, 3, 3)).items:
 | Packed integer | `api.describe_key(key)` | `describe --key 0x010200e101030304` |
 | Prefix | `api.resolve_entity((1, 3, 153))` | `inspect entity 1 3 153` |
 | Next field | `api.categories(1, 3, 153)` | `list categories 1 3 153` |
-| Independent fields | `api.query_entities(country=153, text="Tromp")` | `query --country 153 --text Tromp` |
+| Wildcards | `api.query_entities(country=153, text="Tromp")` | `query --country 153 --text Tromp` |
 | Enumeration | `api.resolve_enumeration("DIS-PDU Type", 1)` | `inspect resolve "DIS-PDU Type" 1` |
 | Stream of codes | `api.iter_descriptions(codes)` | `describe --jsonl` |
 | Edition changes | `api.compare_editions(35, 37)` | `compare 35 37` |

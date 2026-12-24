@@ -18,6 +18,9 @@ from ._schema import DescribeFailure, DescribeSuccess, ErrorDetail, error_type
 def cli_message(error: SisoRef010Error) -> str:
     """Give command-line callers command-line remedies, including in JSON errors."""
     if error.code in ("invalid_entity_string", "invalid_entity_length", "invalid_prefix_length"):
+        value = error.context.get("value")
+        if isinstance(value, str) and "*" in value:
+            return 'For wildcard lookups use query "1.*.153" or query --kind 1 --country 153.'
         return "Use seven fields for a complete code. For a prefix try inspect entity 1 3 153."
     if error.code == "invalid_parent_count":
         collection = Collection(error.context["collection"])

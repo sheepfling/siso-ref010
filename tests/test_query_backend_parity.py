@@ -74,6 +74,13 @@ def test_ranges_and_cross_references_match() -> None:
     cold = SisoRef010API(ReferenceCatalog(standard))
     warm = SisoRef010API(ReferenceCatalog(standard))
     warm.warmup()
+    for api in (cold, warm):
+        by_country = api.query_entities("1.*.153.*.5")
+        assert by_country == api.query_entities(kind=1, country=153, subcategory=5)
+        assert [row.description for row in by_country.values] == ["range", "child"]
+        assert all(row.hierarchy_codes[2] == 0 for row in by_country.values)
+        assert api.query_entities("*.1.*.*.8").values[0].description == "xref"
+        assert api.query_entities("*.*.*.*.0").total == 0
     for case in (
         {},
         {"country": 153, "subcategory": 5},

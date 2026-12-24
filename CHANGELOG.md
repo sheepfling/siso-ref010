@@ -20,6 +20,8 @@ This first stable release establishes the Python API baseline for `0.1.x`.
 
 ### Changes
 
+- Use `api.query_entities((1, None, 153))` or `query "1.*.153"` to match any
+  domain. Omitting named fields continues to give the same wildcard behavior.
 - Accept separate numeric fields in `inspect entity`, `key` and `history --entity`.
   Show collection-specific `list` examples in help and error messages.
 - Walk through exact lookups, name searches, prefix choices and wire bytes in the

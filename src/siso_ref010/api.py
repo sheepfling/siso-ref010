@@ -6,11 +6,11 @@ JSON-safe views. Use `ReferenceCatalog` and `EntityTypeXmlParser` for lower-leve
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import date as Date
 from enum import StrEnum
 from functools import lru_cache
-from itertools import islice
+from itertools import islice, repeat
 from pathlib import Path
 from typing import Annotated, ClassVar, Final, Literal, NamedTuple, Self, cast, overload
 
@@ -37,6 +37,7 @@ from .models.codes import EntityFieldCode, EntityKey, KindCode
 from .models.entity import EntityFields, EntityInput, EntityType, EntityTypePrefix
 from .parsing import PathInput
 from .query_backend import (
+    EntityFieldFilters,
     EntityQueryBackend,
     EntityQueryPage,
     EntityQueryRequest,
@@ -266,6 +267,45 @@ class SearchResults(_ResultModel):
     def truncated(self) -> bool:
         """Whether more matching entities remain after this result."""
         return len(self.hits) < self.total
+
+
+def _pattern_field(name: str, part: str) -> int | None:
+    token = part.strip()
+    if token == "*":
+        return None
+    try:
+        if not token.isascii() or not token.isdecimal():
+            raise ValueError
+        return int(token)
+    except ValueError as exc:
+        raise SisoRef010ValueError(
+            f"Use an unsigned decimal number or * for {name} in a query pattern.",
+            code="invalid_entity_pattern",
+            context={"field": name, "value": part},
+        ) from exc
+
+
+def _query_pattern(pattern: EntityInput | Sequence[int | None]) -> EntityFieldFilters:
+    """Normalize wildcard positions before applying the usual query field bounds."""
+    if isinstance(pattern, (EntityType, EntityTypePrefix)):
+        return EntityFieldFilters(*pattern.as_tuple())
+    if not isinstance(pattern, str) and not is_field_sequence(pattern):
+        raise SisoRef010TypeError(
+            "Use a dotted query pattern or a sequence of integers and None.",
+            code="invalid_entity_pattern_type",
+            context={"received_type": type(pattern).__name__},
+        )
+
+    length = pattern.count(".") + 1 if isinstance(pattern, str) else len(pattern)
+    if not 1 <= length <= len(NAMES):
+        raise SisoRef010ValueError(
+            "A query pattern takes one to seven fields. Use * to match everything.",
+            code="invalid_entity_pattern",
+            context={"received": length, "maximum": len(NAMES)},
+        )
+    if isinstance(pattern, str):
+        pattern = [_pattern_field(name, part) for name, part in zip(NAMES, pattern.split("."), strict=False)]
+    return EntityFieldFilters(*pattern, *repeat(None, len(NAMES) - length))
 
 
 class EntityQueryResults(_ResultModel):
@@ -940,6 +980,7 @@ class SisoRef010API:
 
     def query_entities(
         self,
+        pattern: EntityInput | Sequence[int | None] | None = None,
         *,
         kind: int | None = None,
         entity_kind: int | None = None,
@@ -955,11 +996,16 @@ class SisoRef010API:
     ) -> EntityQueryResults:
         """Filter source entity records by any combination of code fields and text.
 
-        Field filters are independent, so callers can filter on country without
-        also specifying kind or domain. Numeric range rows match when the
-        requested field value falls within the source range. Country-zero rows
-        match a nonzero country filter because the standard uses them as generic
-        country entries.
+        Omit a field or pass None for a wildcard. For example, all three forms
+        below select kind 1 and country 153 across every domain.
+
+        ``query_entities(kind=1, country=153)``, ``query_entities((1, None, 153))``
+        and ``query_entities("1.*.153")`` are equivalent. Choose either a pattern
+        or named numeric filters. Both accept text, limit and offset.
+
+        A wildcard imposes no constraint, even on rows that end before that
+        field. Zero is a supplied value. Nonzero country filters also match
+        generic country-zero rows. Numeric filters match inclusive source ranges.
         """
         if kind is not None:
             if entity_kind is not None:
@@ -967,7 +1013,7 @@ class SisoRef010API:
                     "Use either kind or entity_kind, not both.", code="duplicate_kind_filter"
                 )
             entity_kind = kind
-        request = EntityQueryRequest(
+        fields = EntityFieldFilters(
             entity_kind=entity_kind,
             domain=domain,
             country=country,
@@ -975,12 +1021,16 @@ class SisoRef010API:
             subcategory=subcategory,
             specific=specific,
             extra=extra,
-            text=text,
-            limit=limit,
-            offset=offset,
         )
-        names = NAMES if kind is not None else ("entity_kind", *NAMES[1:])
-        for name, value, maximum in zip(names, request.fields, LIMITS, strict=True):
+        if pattern is not None:
+            if any(value is not None for value in fields):
+                raise SisoRef010ValueError(
+                    "Use either a query pattern or named numeric filters.",
+                    code="conflicting_entity_filters",
+                )
+            fields = _query_pattern(pattern)
+        names = NAMES if kind is not None or pattern is not None else ("entity_kind", *NAMES[1:])
+        for name, value, maximum in zip(names, fields, LIMITS, strict=True):
             if value is not None and (
                 isinstance(value, bool)
                 or not isinstance(cast(object, value), int)
@@ -1015,17 +1065,18 @@ class SisoRef010API:
 
         inspector = self.inspector
         standard = inspector.standard
+        request = EntityQueryRequest(*fields, text=text, limit=limit, offset=offset)
         page = self._query_backend.query(inspector, request)
         return EntityQueryResults(
             title=standard.title,
             date=standard.date.isoformat() if standard.date is not None else "",
-            entity_kind=entity_kind,
-            domain=domain,
-            country=country,
-            category=category,
-            subcategory=subcategory,
-            specific=specific,
-            extra=extra,
+            entity_kind=fields.entity_kind,
+            domain=fields.domain,
+            country=fields.country,
+            category=fields.category,
+            subcategory=fields.subcategory,
+            specific=fields.specific,
+            extra=fields.extra,
             text=text,
             total=page.total,
             values=page.values,

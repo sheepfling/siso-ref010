@@ -80,6 +80,7 @@ def test_readme_python_examples_execute_independently(capsys: pytest.CaptureFixt
     assert "F-16C Block 50/52\nTrue" in output
     assert "1.3.153.6.4.2.0 F803 Tromp" in output
     assert "4 F-16C Block 50/52" in output
+    assert "(1, 3, 153, 6, 1) Tromp Class\n(1, 3, 153, 6, 4, 2) F803 Tromp" in output
 
 
 @pytest.mark.parametrize("guide", ["docs/api.md", "docs/consumer-integration.md"])

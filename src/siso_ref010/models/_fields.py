@@ -25,6 +25,10 @@ def decimal_fields(text: str, *, prefix: bool, separator: str = ".") -> tuple[in
     ):
         count = "one through seven" if prefix else "seven"
         hint = "Example: 1.3.153" if prefix else "For a shorter prefix use resolve_entity()."
+        if "*" in text:
+            hint = (
+                'For wildcard lookups use query_entities("1.*.153") or query_entities(kind=1, country=153).'
+            )
         raise SisoRef010ValueError(
             f"Expected {count} unsigned decimal fields: {text!r}. {hint}",
             code="invalid_entity_string",

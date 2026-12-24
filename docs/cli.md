@@ -52,6 +52,33 @@ python -m siso_ref010 search "F803 Tromp"
 python -m siso_ref010 describe 1.3.153.6.4.2.0 --qualified
 ```
 
+## Wildcard lookups
+
+Use `query` and leave out any field you want to match freely. If you have
+a dotted code, replace each unknown field with `*` and quote the pattern
+so the shell passes it through. These commands are equivalent.
+
+```sh
+python -m siso_ref010 query --kind 1 --country 153 --text Tromp
+python -m siso_ref010 query "1.*.153" --text Tromp
+```
+
+In v37 both find `1.3.153.6.1` (Tromp Class) and `1.3.153.6.4.2` (F803 Tromp).
+The wildcard skips domain. The omitted fields after country are also free.
+
+| Goal | After `python -m siso_ref010` |
+| --- | --- |
+| Any country, domain 2, extra 4 | `query "*.2.*.*.*.*.4" --limit 5` |
+| A parent and its descendants | `query "1.2.225.1.3.3.*"` |
+| Only the next choices | `list extras 1 2 225 1 3 3` |
+| First ten rows in source order | `query "*" --limit 10` |
+
+Use one to seven dotted fields or named numeric options. Zero is a value.
+A nonzero country filter also includes generic country-zero rows.
+Use `--text` for a literal case-insensitive substring. Add `--json` for
+structured output. The default page size is 100. Use `--offset` to skip
+matches or `--limit 0` to return all of them.
+
 ## Commands
 
 | Command | Purpose |
@@ -59,7 +86,7 @@ python -m siso_ref010 describe 1.3.153.6.4.2.0 --qualified
 | `versions` | List bundled editions without loading their XML. |
 | `info` | Show the installed version, selected data source and catalog counts. |
 | `describe CODE` | Describe a complete seven-field DIS entity code. |
-| `query [filters]` | Filter by any combination of entity fields and text. |
+| `query [PATTERN] [options]` | Find rows by wildcard pattern, numeric filters or text. |
 | `search TEXT` | Search entity descriptions. |
 | `list COLLECTION [PARENTS...]` | List choices below an entity prefix. |
 | `inspect ...` | Inspect source tables, values, ranges, UUIDs, or diagnostics. |

@@ -322,6 +322,7 @@ def _handle_api_command(command: str, args: argparse.Namespace, machine: bool, a
             )
     elif command == "query":
         result = api.query_entities(
+            pattern=args.pattern,
             entity_kind=cast(int | None, args.entity_kind),
             domain=cast(int | None, args.domain),
             country=cast(int | None, args.country),

@@ -100,7 +100,47 @@ even if resolution failed. Check `result.status` before relying on a match.
 Explanations expose the same model as `explanation.typed_entity`. The dotted
 `result.code` and `explanation.entity` strings remain available.
 
-Use `query_entities(kind=1, country=153)` to skip intermediate fields.
+### Wildcard lookups
+
+Use `query_entities()` to find matching source rows. Pass only the
+fields you know. In this example, kind and country are fixed but domain can
+be anything. All three forms return the same page.
+
+```python
+page = api.query_entities(kind=1, country=153, text="Tromp")
+assert page == api.query_entities((1, None, 153), text="Tromp")
+assert page == api.query_entities("1.*.153", text="Tromp")
+assert [row.description for row in page.values] == ["Tromp Class", "F803 Tromp"]
+```
+
+- Omit a keyword or pass `None` to leave that field unconstrained.
+- For ordered input, pass one to seven numbers with `None` for gaps, or use
+  `*` for an entire dotted field. Omitted trailing fields are wildcards.
+  The order is kind, domain, country, category, subcategory, specific, extra.
+- You can also pass an `EntityType` or `EntityTypePrefix` directly. A prefix
+  leaves the remaining fields open.
+- Choose one pattern or named numeric filters. Both accept `text`, `limit`
+  and `offset`. Text matches a case-insensitive substring, with no glob syntax.
+- Zero selects code zero. A nonzero country also includes generic country-zero
+  rows. Numeric filters match source ranges that contain the supplied value.
+
+A wildcard also admits rows that end before that field. For example, the
+following pattern returns the F-16C parent **and** its four variants.
+Use `children()` for just the choices one level down.
+
+```python
+family = api.query_entities("1.2.225.1.3.3.*")
+assert family.total == 5
+assert len(api.children((1, 2, 225, 1, 3, 3)).items) == 4
+assert api.query_entities("1.2.225.1.3.3.0").total == 0
+```
+
+Use `api.query_entities("*", limit=10)` to browse the first ten rows.
+`page.total` counts all matches. If `page.truncated` is true, repeat the
+filters with `offset=page.offset + page.returned` and a positive limit.
+The default page size is 100. Use `limit=None` for all matches or `limit=0`
+for a count only.
+
 The original `entity_kind` keyword still works. Supply only one spelling.
 Both `page.kind` and `page.entity_kind` expose the filter. The serialized name
 remains `entity_kind`. A scalar entity row in `page.values` provides
@@ -207,7 +247,7 @@ discovery.
 | --- | --- |
 | Describe an entity code | `api.describe(code)` |
 | Resolve a full code or prefix | `api.resolve_entity(code)` |
-| Filter by independent DIS fields | `api.query_entities(country=153, text="Tromp")` |
+| Wildcard lookup | `api.query_entities(country=153, text="Tromp")` |
 | Search entity descriptions | `api.search("F803")` (defaults to 100 hits) |
 | List valid hierarchy choices | `api.choices(collection, prefix)` |
 | Explain the source rows behind a code | `api.explain_entity(code)` |
