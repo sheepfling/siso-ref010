@@ -20,7 +20,8 @@ from .inspection import (
     EnumerationValueStatus,
     ResolutionStatus,
 )
-from .models.entity import EntityType
+from .models._inputs import complete_entity, parse_entity_fields
+from .models.entity import EntityInput, EntityType
 from .models.standard import Attributes, EntityTypeStandard, Metadata, TableAnnotation
 from .parsing.xml import EntityTypeXmlParser
 from .sources import BUNDLED_STANDARD_SOURCE, StandardSource
@@ -1056,7 +1057,22 @@ class ValueHistory(_ComparisonModel):
         Literal["entity", "enumeration"], Field(description="Kind of lookup repeated across editions.")
     ]
     target: Annotated[str, Field(description="Identifier whose history was requested.")]
+    requested_entity: Annotated[
+        EntityType | None,
+        Field(
+            exclude=True,
+            repr=False,
+            description="Typed input retained to preserve the requested entity depth.",
+        ),
+    ] = None
     points: Annotated[tuple[HistoryPoint, ...], Field(description="Lookup outcomes in edition order.")]
+
+    @property
+    def entity(self) -> EntityType | None:
+        """The complete requested entity for entity histories."""
+        if self.kind != "entity":
+            return None
+        return self.requested_entity or EntityType.from_string(self.target.removeprefix("entity:"))
 
 
 def _as_value_record(value: EditionValue) -> ValueRecord:
@@ -1680,18 +1696,17 @@ def compare_editions(
     *,
     source: StandardSource = BUNDLED_STANDARD_SOURCE,
     scope: ComparisonScope = "all",
-    entity_prefix: tuple[int, ...] | None = None,
+    entity_prefix: EntityInput | None = None,
     enumeration_uid: int | None = None,
     limit: int | None = 500,
 ) -> EditionDiff:
     """Compare effective entity values and enumeration values between two editions."""
     if scope not in get_args(ComparisonScope):
         raise ValueError(f"Unsupported comparison scope: {scope!r}")
-    if entity_prefix is not None and (
-        not 3 <= len(entity_prefix) <= 7
-        or any(type(value) is not int or value < 0 for value in entity_prefix)
-    ):
-        raise ValueError("entity_prefix must contain 3 through 7 nonnegative entity fields")
+    if entity_prefix is not None:
+        entity_prefix = parse_entity_fields(entity_prefix)
+        if len(entity_prefix) < 3:
+            raise ValueError("entity_prefix needs at least kind, domain and country")
     if enumeration_uid is not None and (type(enumeration_uid) is not int or enumeration_uid < 0):
         raise ValueError("enumeration_uid must be a nonnegative integer")
     if entity_prefix is not None and enumeration_uid is not None:
@@ -1759,20 +1774,20 @@ def compare_editions(
 
 
 def entity_history(
-    entity: EntityType | str,
+    entity: EntityInput,
     *,
     source: StandardSource = BUNDLED_STANDARD_SOURCE,
     versions: Iterable[int] | None = None,
 ) -> ValueHistory:
     """Return the effective lookup result for one entity code in each selected edition."""
     selected = _select_versions(source, versions)
-    parsed = entity if isinstance(entity, EntityType) else EntityType.from_string(entity)
+    parsed = complete_entity(entity)
     values = parsed.as_tuple()
     points: list[HistoryPoint] = []
     for version in selected:
         standard = _load_standard(source, version)
         catalog = ReferenceCatalog(standard)
-        resolution = EditionInspector(standard).resolve_entity(values)
+        resolution = EditionInspector(standard).resolve_entity(parsed)
         matching = resolution.matched_path
         ambiguous = resolution.status is ResolutionStatus.AMBIGUOUS
         deepest_match = max(matching, key=lambda row: len(row.path), default=None)
@@ -1792,7 +1807,12 @@ def entity_history(
                 candidates=resolution.ambiguous_candidates,
             )
         )
-    return ValueHistory(kind="entity", target="entity:" + ".".join(map(str, values)), points=tuple(points))
+    return ValueHistory(
+        kind="entity",
+        requested_entity=parsed,
+        target="entity:" + ".".join(map(str, values)),
+        points=tuple(points),
+    )
 
 
 def enumeration_history(

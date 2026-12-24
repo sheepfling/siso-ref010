@@ -2,13 +2,15 @@
 
 from typing import Final
 
-from ._catalog import ReferenceCatalog
+from ._catalog import QualifiedLabels, ReferenceCatalog, SearchPath
 from .sources import BUNDLED_STANDARD_SOURCE
 
 __all__ = [
     "BUNDLED_STANDARD_VERSION",
     "BUNDLED_STANDARD_VERSIONS",
+    "QualifiedLabels",
     "ReferenceCatalog",
+    "SearchPath",
 ]
 
 

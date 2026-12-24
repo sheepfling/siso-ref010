@@ -35,10 +35,49 @@ defaults to a summary in both text and JSON; select `--detail concise`, `audit`,
 or `review-queue` for more detail. The review queue supports filters such as `--priority high`,
 `--scope enumeration_table`, and `--category relationship`.
 
+## Describe numeric input
+
+Choose one input form. The first three commands describe the same Entity Type.
+
+```sh
+python -m siso_ref010 describe 1 3 153 6 4 2 0 --qualified
+python -m siso_ref010 describe --key 0x0103009906040200
+python -m siso_ref010 describe --wire 0103009906040200
+python -m siso_ref010 --standard-version 37 describe 1 2 225 1 3 3 4 --exact
+python -m siso_ref010 query --kind 1 --country 153 --text Tromp
+```
+
+`--key` accepts signed or unsigned decimal and hexadecimal with a `0x`
+prefix. `--wire` takes the eight network-order bytes in hex. In queries,
+`--kind` is an alias for `--entity-kind`.
+
+The short label can come from an ancestor. Text output warns on stderr
+about unknown fields. `--qualified` shows missing zeros as unspecified
+and preserves source-defined zeros. For scripts, `--json` includes
+`status`, `is_exact`, `matched_depth`, `unresolved_components` and
+`unspecified_components`. Use `--exact` to require all seven fields
+to resolve. An unknown or unspecified suffix then causes exit status 2.
+
+## Stream JSON Lines
+
+```sh
+printf '%s\n' '[1,2,225,1,3,3,4]' '"1.3.153.6.4.2.0"' | python -m siso_ref010 describe --jsonl
+```
+
+Each input line must be a JSON array of seven integers or a quoted dotted
+code. Each output line on stdout has `schema_version`, `command`, a zero-based
+`index` and exactly one of `result` or `error`. A successful line contains
+the same result as `describe --json`. A failed line includes `type`, `code`,
+`message` and `context` inside `error`. Use `code` for programmatic handling.
+Invalid lines, including blank lines, produce error records in place.
+Processing continues to the end of input.
+The exit status is 2 if any line failed, otherwise 0. Add `--exact` to reject
+incomplete matches. Use `--jsonl` alone as the output format.
+
 ## Output
 
 Human-readable text is the default. Add `--json` for a machine-readable result
-with `schema_version`, `command`, and `result` fields. Errors go to stderr; JSON
+with `schema_version`, `command`, and `result` fields. Single-command errors go to stderr. JSON
 errors use the same versioned envelope and include a stable error code when
 available. The JSON output is generated from the Python Pydantic result models.
 The envelope schema is currently version 1. Additive result fields keep the

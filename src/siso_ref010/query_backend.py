@@ -142,6 +142,7 @@ class MappingEntityQueryBackend:
                 ).casefold()
             )
 
+        self._last_query = None
         self._standard = standard
         self._values = values
         self._field_postings = tuple(
@@ -214,7 +215,12 @@ class MappingEntityQueryBackend:
             if cached is not None and cached.standard is inspector.standard and cached.request == request:
                 return cached.page
             page = self._scan(inspector, request)
-            self._last_query = _CachedQuery(standard=inspector.standard, request=request, page=page)
+            # A bulk export can span the entire edition. Release it with the caller.
+            self._last_query = (
+                _CachedQuery(standard=inspector.standard, request=request, page=page)
+                if request.limit is not None
+                else None
+            )
             return page
         candidate_ids: set[int] | None = None
         for field_index, requested in enumerate(request.fields):

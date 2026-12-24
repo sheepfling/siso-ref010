@@ -6,16 +6,16 @@ The Python model validates wire fields rather than silently coercing malformed i
 
 from __future__ import annotations
 
-import re
 import struct
 from collections.abc import Iterable, Mapping, Sequence
 from enum import IntEnum
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final, NamedTuple, NoReturn, Self, TypedDict, Unpack
+from typing import Annotated, ClassVar, Final, NamedTuple, NoReturn, Self, TypeAlias, TypedDict, Unpack, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from ..errors import SisoRef010TypeError, SisoRef010ValueError
+from ._fields import LIMITS, NAMES, SHIFTS, decimal_fields
 from .codes import (
     CategoryCode,
     CountryCode,
@@ -31,6 +31,7 @@ from .codes import (
 __all__ = [
     "EntityDomain",
     "EntityFields",
+    "EntityInput",
     "EntityKind",
     "EntityPrefixFields",
     "EntityPrefixValues",
@@ -98,10 +99,7 @@ _ENTITY_DOMAIN_DESCRIPTIONS: Final[Mapping[EntityDomain, str]] = MappingProxyTyp
     dict(zip(EntityDomain, ("Other", "Land", "Air", "Surface", "Subsurface", "Space"), strict=True))
 )
 
-_SHIFTS: Final[tuple[int, ...]] = (56, 48, 32, 24, 16, 8, 0)
-_LIMITS: Final[tuple[int, ...]] = (255, 255, 65535, 255, 255, 255, 255)
-_NAMES: Final[tuple[str, ...]] = ("kind", "domain", "country", "category", "subcategory", "specific", "extra")
-_FIELD_LIMITS: Final[Mapping[str, int]] = MappingProxyType(dict(zip(_NAMES, _LIMITS, strict=True)))
+_FIELD_LIMITS: Final[Mapping[str, int]] = MappingProxyType(dict(zip(NAMES, LIMITS, strict=True)))
 _UINT64_MAX: Final[int] = (1 << 64) - 1
 
 
@@ -202,10 +200,10 @@ def create_key(
 def _pack_key(values: Iterable[int], *, signed: bool = True) -> EntityKey:
     key = 0
     for name, value, shift, limit in zip(
-        _NAMES,
+        NAMES,
         values,
-        _SHIFTS,
-        _LIMITS,
+        SHIFTS,
+        LIMITS,
         strict=True,
     ):
         if not _is_integer(value):
@@ -256,22 +254,29 @@ class EntityType(BaseModel):
     )
 
     kind: Annotated[
-        KindCode, Field(ge=0, le=255, description="Entity kind code at the root of the hierarchy.")
+        KindCode, Field(ge=0, le=LIMITS[0], description="Entity kind code at the root of the hierarchy.")
     ]
-    domain: Annotated[DomainCode, Field(ge=0, le=255, description="Domain code within the selected kind.")]
-    country: Annotated[CountryCode, Field(ge=0, le=65535, description="Country code for this entity branch.")]
+    domain: Annotated[
+        DomainCode, Field(ge=0, le=LIMITS[1], description="Domain code within the selected kind.")
+    ]
+    country: Annotated[
+        CountryCode, Field(ge=0, le=LIMITS[2], description="Country code for this entity branch.")
+    ]
     category: Annotated[
-        CategoryCode, Field(ge=0, le=255, description="Category code within the kind, domain and country.")
+        CategoryCode,
+        Field(ge=0, le=LIMITS[3], description="Category code within the kind, domain and country."),
     ]
     subcategory: Annotated[
-        SubcategoryCode, Field(ge=0, le=255, description="Subcategory code under the selected category.")
+        SubcategoryCode,
+        Field(ge=0, le=LIMITS[4], description="Subcategory code under the selected category."),
     ]
     specific: Annotated[
-        SpecificCode, Field(ge=0, le=255, description="Specific variant within the selected subcategory.")
+        SpecificCode,
+        Field(ge=0, le=LIMITS[5], description="Specific variant within the selected subcategory."),
     ]
     extra: Annotated[
         ExtraCode,
-        Field(ge=0, le=255, description="Final discriminator within the selected specific variant."),
+        Field(ge=0, le=LIMITS[6], description="Final discriminator within the selected specific variant."),
     ]
 
     def __init__(
@@ -342,20 +347,7 @@ class EntityType(BaseModel):
     @classmethod
     def from_string(cls, enum_string: str, separator: str = ".") -> Self:
         """Parse seven decimal fields separated by the supplied delimiter."""
-        if not separator:
-            raise SisoRef010ValueError(
-                "Separator must not be empty",
-                code="empty_separator",
-                context={"separator": separator},
-            )
-        parts = enum_string.split(separator)
-        if len(parts) != 7 or any(re.fullmatch(r"[0-9]+", part.strip()) is None for part in parts):
-            raise SisoRef010ValueError(
-                f"Expected seven unsigned decimal fields: {enum_string!r}",
-                code="invalid_entity_string",
-                context={"value": enum_string, "separator": separator, "expected_fields": 7},
-            )
-        return cls(*(int(part) for part in parts))
+        return cls(*decimal_fields(enum_string, prefix=False, separator=separator))
 
     @classmethod
     def from_key(cls, key: int) -> Self:
@@ -372,17 +364,27 @@ class EntityType(BaseModel):
                 code="key_out_of_range",
                 context={"value": key, "minimum": -(1 << 63), "maximum": _UINT64_MAX},
             )
-        return cls(*((key >> shift) & limit for shift, limit in zip(_SHIFTS, _LIMITS, strict=True)))
+        return cls(*((key >> shift) & limit for shift, limit in zip(SHIFTS, LIMITS, strict=True)))
 
     @classmethod
-    def from_bytes(cls, value: bytes) -> Self:
+    def from_bytes(cls, value: bytes | bytearray | memoryview) -> Self:
         """Decode exactly eight bytes in network byte order."""
-        if len(value) != 8:
+        if not isinstance(cast(object, value), (bytes, bytearray, memoryview)):
+            raise SisoRef010TypeError(
+                "Use bytes, bytearray or memoryview for the eight wire bytes.",
+                code="invalid_wire_type",
+                context={"received_type": type(value).__name__},
+            )
+        length = value.nbytes if isinstance(value, memoryview) else len(value)
+        if length != 8:
             raise SisoRef010ValueError(
                 "Entity Type wire representation must contain exactly 8 bytes",
                 code="invalid_wire_length",
-                context={"length": len(value), "expected_length": 8},
+                context={"length": length, "expected_length": 8},
             )
+        # Python 3.15 requires a contiguous buffer for int.from_bytes().
+        if isinstance(value, memoryview) and not value.c_contiguous:
+            value = value.tobytes()
         return cls.from_key(int.from_bytes(value, "big"))
 
 
@@ -406,34 +408,46 @@ class EntityTypePrefix(BaseModel):
     )
 
     kind: Annotated[
-        KindCode | None, Field(ge=0, le=255, description="Entity kind code at the root of the hierarchy.")
+        KindCode | None,
+        Field(ge=0, le=LIMITS[0], description="Entity kind code at the root of the hierarchy."),
     ] = None
     domain: Annotated[
-        DomainCode | None, Field(ge=0, le=255, description="Domain code within the selected kind.")
+        DomainCode | None, Field(ge=0, le=LIMITS[1], description="Domain code within the selected kind.")
     ] = None
     country: Annotated[
-        CountryCode | None, Field(ge=0, le=65535, description="Country code for this entity branch.")
+        CountryCode | None, Field(ge=0, le=LIMITS[2], description="Country code for this entity branch.")
     ] = None
     category: Annotated[
         CategoryCode | None,
-        Field(ge=0, le=255, description="Category code within the kind, domain and country."),
+        Field(ge=0, le=LIMITS[3], description="Category code within the kind, domain and country."),
     ] = None
     subcategory: Annotated[
         SubcategoryCode | None,
-        Field(ge=0, le=255, description="Subcategory code under the selected category."),
+        Field(ge=0, le=LIMITS[4], description="Subcategory code under the selected category."),
     ] = None
     specific: Annotated[
         SpecificCode | None,
-        Field(ge=0, le=255, description="Specific variant within the selected subcategory."),
+        Field(ge=0, le=LIMITS[5], description="Specific variant within the selected subcategory."),
     ] = None
     extra: Annotated[
         ExtraCode | None,
-        Field(ge=0, le=255, description="Final discriminator within the selected specific variant."),
+        Field(ge=0, le=LIMITS[6], description="Final discriminator within the selected specific variant."),
     ] = None
 
     def __init__(self, **data: Unpack[EntityPrefixFields]) -> None:
         """Supply consecutive fields by name, starting with kind."""
-        super().__init__(**data)
+        try:
+            super().__init__(**data)
+        except ValidationError as exc:
+            detail = exc.errors()[0]
+            if detail["type"] in {"greater_than_equal", "less_than_equal"}:
+                _raise_entity_validation_error(exc)
+            name = str(detail["loc"][0]) if detail["loc"] else "prefix"
+            raise SisoRef010ValueError(
+                f"Invalid {name}: {detail['msg']}.",
+                code="invalid_entity_field",
+                context={"field": name, "value": detail["input"]},
+            ) from exc
 
     @model_validator(mode="after")
     def validate_contiguous_fields(self) -> Self:
@@ -443,7 +457,7 @@ class EntityTypePrefix(BaseModel):
             if value is None:
                 gap = True
             elif gap:
-                raise ValueError("entity prefix fields must be contiguous from kind")
+                raise ValueError("Use contiguous fields starting with kind. For gaps use query_entities().")
         return self
 
     def as_tuple(self) -> EntityPrefixValues:
@@ -476,13 +490,23 @@ class EntityTypePrefix(BaseModel):
     @classmethod
     def from_values(cls, values: Sequence[int]) -> Self:
         """Validate up to seven consecutive fields starting with the entity kind."""
-        if len(values) > len(_NAMES):
+        if len(values) > len(NAMES):
             raise SisoRef010ValueError(
-                f"an entity prefix can contain at most {len(_NAMES)} fields",
+                f"an entity prefix can contain at most {len(NAMES)} fields",
                 code="invalid_prefix_length",
-                context={"received": len(values), "maximum": len(_NAMES)},
+                context={"received": len(values), "maximum": len(NAMES)},
             )
-        return cls.model_validate(dict(zip(_NAMES, values, strict=False)))
+        # Optional model fields represent omissions. A supplied sequence position cannot be omitted.
+        if None in cast(Sequence[object], values):
+            raise SisoRef010TypeError(
+                "Omit trailing fields. Use query_entities() to skip earlier fields.",
+                code="invalid_field_type",
+                context={"index": values.index(None), "value": None},
+            )
+        return cls(**dict(zip(NAMES, values, strict=False)))
+
+
+EntityInput: TypeAlias = EntityType | EntityTypePrefix | Sequence[int] | str
 
 
 def _raise_entity_validation_error(error: ValidationError) -> NoReturn:

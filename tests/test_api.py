@@ -33,6 +33,51 @@ def test_typed_describe(api: SisoRef010API, capsys: pytest.CaptureFixture[str]) 
     assert capsys.readouterr() == ("", "")
 
 
+def test_numeric_lookup_paths(api: SisoRef010API) -> None:
+    fields = (1, 3, 153, 6, 4, 2, 0)
+    expected = api.describe("1.3.153.6.4.2.0")
+    assert api.describe(fields) == expected
+    assert api.describe_key(expected.key) == expected
+    assert api.describe_bytes(bytes.fromhex("0103009906040200")) == expected
+    assert encode_entity(fields) == encode_entity(expected.entity)
+    assert api.resolve_entity(fields) == api.resolve_entity(expected.entity)
+    assert api.explain_entity(fields) == api.explain_entity(expected.entity)
+    assert api.choices(Collection.CATEGORIES, fields[:3]) == api.choices(
+        Collection.CATEGORIES, EntityTypePrefix(kind=1, domain=3, country=153)
+    )
+
+
+def test_numeric_prefix_preserves_omissions(api: SisoRef010API) -> None:
+    fields = (1, 3, 153, 6, 4, 2)
+    for depth in range(1, 7):
+        prefix = fields[:depth]
+        assert api.resolve_entity(prefix) == api.resolve_entity(EntityTypePrefix.from_values(prefix))
+    short = api.explain_entity(fields).resolution
+    complete = api.resolve_entity((*fields, 0))
+    assert short.not_supplied_components == ("extra",)
+    assert complete.not_supplied_components == ()
+    assert "extra" in complete.unspecified_components
+
+
+def test_numeric_lookup_boundaries(api: SisoRef010API) -> None:
+    for fields in ((), (1, 3), (1,) * 8):
+        with pytest.raises(SisoRef010ValueError, match="seven fields"):
+            api.describe(fields)
+    for prefix in ((), (1,) * 8, (1, 3, 65536), (256,), (-1,), (True,)):
+        with pytest.raises(ValueError):
+            api.resolve_entity(prefix)
+    with pytest.raises(TypeError):
+        api.choices(Collection.DOMAINS, cast(tuple[int, ...], (1, None)))
+    with pytest.raises(TypeError):
+        api.describe((True, 3, 153, 6, 4, 2, 0))
+    with pytest.raises(TypeError):
+        api.describe_key(True)
+    with pytest.raises(ValueError):
+        api.describe_key(1 << 64)
+    with pytest.raises(ValueError):
+        api.describe_bytes(bytes(7))
+
+
 def test_search_contract(api: SisoRef010API) -> None:
     results = api.search("F803")
     assert results.total == 1

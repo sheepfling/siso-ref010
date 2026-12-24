@@ -9,6 +9,7 @@ module. A type used by several modules needs only one supported public path.
 
 | What you need to annotate | Supported import |
 | --- | --- |
+| Lookup inputs and batch errors | `from siso_ref010 import EntityInput, EntityLookupError` |
 | Signed and unsigned packed keys | `from siso_ref010 import EntityKey` |
 | Pack index and edition records | `from siso_ref010.snapshots import SnapshotIndex, SnapshotEdition` |
 | Files accepted by the XML loaders | `from siso_ref010.parsing import PathInput` |
@@ -54,6 +55,11 @@ the next result. Pass a tuple of versions if you need a snapshot of a
 mutable input. Code that constructs `CatalogData` directly should supply
 `DomainRow(kind, choice)` for each domain row.
 
+For catalog searches, import `SearchPath` and `QualifiedLabels` from
+`siso_ref010.catalog`. Each value in `catalog.search_paths(query)` has
+`depth` and `labels`. For a complete entity, `catalog.qualified_labels(entity)`
+provides `legacy` and `display` text. These records also unpack in that order.
+
 Catalog indexes and inspector results are read-only snapshots. A search hit
 can share the original source model and its annotations with other results.
 Treat them as read-only, including Pydantic's field-tracking sets. The
@@ -82,9 +88,162 @@ version; consumers should ignore unknown additive fields.
 from siso_ref010 import SisoRef010API
 
 api = SisoRef010API()
-entity = api.describe("1.3.153.6.4.2.0")
+fields = (1, 3, 153, 6, 4, 2, 0)
+entity = api.describe(fields)
 print(entity.description)
 ```
+
+## Start with the data you have
+
+Use a list or tuple for ordered fields or an `EntityType` for named fields. Both forms
+use the same DIS field widths. The following examples use the same entity.
+
+```python
+from siso_ref010 import EntityType, SisoRef010API
+
+api = SisoRef010API.bundled(37)
+code = EntityType(kind=1, domain=3, country=153, category=6, subcategory=4, specific=2, extra=0)
+details = api.describe(code)
+assert api.describe_key(code.to_key()) == details
+assert api.describe_bytes(code.to_bytes()) == details
+assert api.describe("1.3.153.6.4.2.0") == details
+assert (
+    api.describe_fields(kind=1, domain=3, country=153, category=6, subcategory=4, specific=2, extra=0)
+    == details
+)
+```
+
+| Input | How to use it |
+| --- | --- |
+| Seven fields in DIS order | `api.describe((1, 3, 153, 6, 4, 2, 0))` |
+| Signed or unsigned 64-bit packed key | `api.describe_key(key)` |
+| Eight bytes in network order | `api.describe_bytes(data)` |
+| Contiguous prefix | `api.resolve_entity((1, 3, 153))` |
+| Choices below a prefix | `api.choices("categories", (1, 3, 153))` |
+| Independent fields | `api.query_entities(country=153, category=6)` |
+| Enumeration UID and value | `api.resolve_enumeration_value(4, 1)` |
+
+The `EntityInput` type in `siso_ref010` covers integer sequences, dotted text,
+`EntityType` and `EntityTypePrefix`. Pass all seven fields to `describe()`,
+`encode_entity()` and `entity_history()`. Use `EntityType.from_key(key)` or
+`EntityType.from_bytes(data)` to reuse a packed value across operations.
+
+Use integers from 0 through 255, except for country, which allows 0 through
+65535. Booleans and floats are rejected. Wire input accepts `bytes`,
+`bytearray` and `memoryview` with exactly eight bytes. Catch `SisoRef010Error`
+for a lookup failure and inspect its `code` and `context`.
+
+### Check what actually matched
+
+The short description can be the last known ancestor. In v37 both codes below
+show the same ship. Only the second has an unrecognized nonzero extra.
+
+```python
+unknown = api.describe((1, 3, 153, 6, 4, 2, 255))
+assert details.description == unknown.description == "F803 Tromp"
+assert details.unspecified_components == ("extra",)
+assert unknown.unresolved_components == ("extra",)
+assert unknown.matched_depth == 6 and not unknown.is_exact
+assert api.describe_exact((1, 2, 225, 1, 3, 3, 4)).is_exact
+```
+
+`describe_exact()` raises `entity_not_exact` for unknown or unspecified
+fields. Errors for invalid inputs and ambiguous source rows remain distinct.
+Exact means the edition resolves all seven fields. This can include a defined
+zero, a generic country row, a range or a cross-reference. For the source rows
+and match modes use `api.resolve_entity(code)`.
+
+### Keep the original field depth
+
+`resolve_entity()` and `explain_entity()` accept one through seven fields.
+Leave trailing fields out to request a prefix. In v37, `(1, 3, 153, 6, 4, 2)`
+omits extra. Appending zero explicitly supplies an unspecified extra. A zero
+with a source-defined label retains that label.
+
+```python
+prefix = api.resolve_fields(kind=1, domain=3, country=153)
+assert api.choices("categories", prefix.entity) == api.categories(1, 3, 153)
+result = api.resolve_entity(code)
+assert api.describe(result.entity) == details
+```
+
+`result.entity` preserves the request, including unknown values. A seven-field
+request returns an `EntityType`. Shorter requests return an `EntityTypePrefix`,
+even if resolution failed. Check `result.status` before relying on a match.
+Explanations expose the same model as `explanation.typed_entity`. The dotted
+`result.code` and `explanation.entity` strings remain available.
+
+Use `query_entities(kind=1, country=153)` to skip intermediate fields.
+The original `entity_kind` keyword still works. Supply only one spelling.
+Both `page.kind` and `page.entity_kind` expose the filter. The serialized name
+remains `entity_kind`. A scalar entity row in `page.values` provides
+`row.entity` at its source depth. A range has no single code and returns
+`None`. Inspect `value_min` and `value_max` to choose a member.
+
+### Browse codes and tables
+
+Use `kinds()`, `domains(kind)` and `countries()` to choose the first three
+fields. Continue with `categories()`, `subcategories()`, `specifics()` and
+`extras()`, passing all preceding fields in DIS order or by name. These
+return the same `Choices` as `choices(collection, prefix)`. Inspect each
+item's `value`, `description` and `ambiguous` flag.
+
+`children()` accepts a prefix, resolution, search hit, scalar entity row or a
+choice with a path. From a domain it lists the global countries with the
+selected kind and domain attached. A choice from `countries()` alone lacks
+those parents. Supply them with `categories(kind, domain, country)`. For
+a range, select a concrete value first. Extra is the last field.
+
+```python
+assert api.children(prefix) == api.categories(kind=1, domain=3, country=153)
+for choice in api.children(prefix).items:
+    print(choice.value, choice.description)
+
+for table in api.enumeration_tables("PDU Type"):
+    print(table.uid, table.name)
+    for row in api.enumeration_rows(table.uid, value=1):
+        print(row.description)
+```
+
+`enumeration_tables()` lists all tables. Its optional query matches a
+case-insensitive substring of the name or applicability. Use
+`find_enumeration_tables()` for an exact name. Omitting `value` lists all
+rows for the UID. Duplicate definitions and ranges remain visible.
+
+Pass a table, UID or exact name to `resolve_enumeration()`. A table object
+selects by UID in the current edition. All three forms expose `.status`,
+`.is_exact` and `.match`. A single range match provides a row but sets
+`is_exact` to false. Missing or ambiguous matches return `None` for `.match`.
+
+```python
+table = api.find_enumeration_tables("DIS-PDU Type")[0]
+by_uid = api.resolve_enumeration(table.uid, 1)
+assert by_uid == api.resolve_enumeration(table, 1)
+assert by_uid.match == api.resolve_enumeration(table.name, 1).match
+```
+
+## Describe a batch
+
+`describe_many()` consumes an iterable once and returns a tuple in input
+order, including duplicates. By default it raises the first lookup error.
+The exception's `context["index"]` identifies the zero-based input position.
+Use `errors="collect"` to keep the other results. Exceptions raised by the
+input iterator still propagate.
+
+```python
+from siso_ref010 import EntityLookupError
+
+for item in api.describe_many([code, (1, 3), code.to_string()], errors="collect"):
+    if isinstance(item, EntityLookupError):
+        print(item.index, item.code, item.message, item.context)
+    else:
+        print(item.display_description)
+```
+
+Use `iter_descriptions()` to read one input per iteration for a continuous
+feed. Both methods default to the same match policy as `describe()`.
+Pass `exact=True` for the policy of `describe_exact()`. See the
+[streaming example](consumer-integration.md#process-a-stream).
 
 ## Choose an edition
 
@@ -126,6 +285,11 @@ discovery.
 `describe()` requires a complete seven-field entity code. Use `resolve_entity()`
 or `explain_entity()` when you have a shorter prefix.
 
+Use `details.description` for the short label or `details.display_description`
+for the hierarchy. The display label reports missing zero fields as unspecified
+and missing nonzero fields as unknown. The historical `qualified_description`
+retains labels such as `Unknown extra 0`. CLI `--qualified` uses `display_description`.
+
 Resolution results distinguish exact, partial, unspecified, unknown, and
 ambiguous values. An ambiguous lookup returns its candidates instead of
 choosing one.
@@ -157,6 +321,10 @@ getters raise `ambiguous_enumeration_name` when a code has multiple source rows.
 
 Description search returns one hit per entity code. It matches text at any
 hierarchy level and displays the deepest effective description for that code.
+Each hit preserves the effective depth in `source_depth`. Use `hit.source_entity`
+for the original prefix or full entity and `hit.entity` for the zero-padded
+seven-field representation. Pass the hit directly to `api.children(hit)` to
+continue browsing a prefix.
 The default result limit is 100; pass `limit=None` to return every match. A
 limit bounds the returned page, not the catalog search work.
 If multiple source rows at that depth share the code,
@@ -170,12 +338,16 @@ multiple candidates. Use the plural method to inspect those alternatives.
 ## Compare editions
 
 ```python
-history = SisoRef010API.entity_history("1.3.153.6.4.2.0")
-diff = SisoRef010API.compare_editions(35, 37)
+history = SisoRef010API.entity_history(result.entity, versions=(35, 37))
+diff = SisoRef010API.compare_editions(35, 37, entity_prefix=prefix.entity)
 summary = diff.summary()
 changes = diff.concise()
 queue = diff.review_queue(limit=50)
 ```
+
+`entity_prefix` accepts three through seven fields, starting with kind, domain
+and country. `history.entity` provides the requested entity for an entity
+history and returns `None` for enumeration histories.
 
 `EditionDiff` is the complete audit model. Its methods return the summary,
 concise, and pageable review-queue Pydantic models.

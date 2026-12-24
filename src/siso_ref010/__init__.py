@@ -1,8 +1,19 @@
 """Stable top-level API for SISO-REF-010 and DIS Entity Type lookups."""
 
 from ._version import __version__
-from .api import BundledEdition, BundledStandards, Collection, SisoRef010API, decode_key, encode_entity
+from .api import (
+    BundledEdition,
+    BundledStandards,
+    Collection,
+    EntityDescription,
+    EntityLookupError,
+    SearchHit,
+    SisoRef010API,
+    decode_key,
+    encode_entity,
+)
 from .errors import SisoRef010Error, SisoRef010IndexError, SisoRef010TypeError, SisoRef010ValueError
+from .inspection import EntityResolution, ResolutionStatus
 from .models.codes import (
     CategoryCode,
     CountryCode,
@@ -14,7 +25,7 @@ from .models.codes import (
     SpecificCode,
     SubcategoryCode,
 )
-from .models.entity import EntityType, EntityTypePrefix
+from .models.entity import EntityInput, EntityType, EntityTypePrefix
 
 __all__ = [
     "BundledEdition",
@@ -23,12 +34,18 @@ __all__ = [
     "Collection",
     "CountryCode",
     "DomainCode",
+    "EntityDescription",
     "EntityFieldCode",
+    "EntityInput",
     "EntityKey",
+    "EntityLookupError",
+    "EntityResolution",
     "EntityType",
     "EntityTypePrefix",
     "ExtraCode",
     "KindCode",
+    "ResolutionStatus",
+    "SearchHit",
     "SisoRef010API",
     "SisoRef010Error",
     "SisoRef010IndexError",

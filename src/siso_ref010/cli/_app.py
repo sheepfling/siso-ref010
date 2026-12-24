@@ -7,7 +7,7 @@ import sys
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
-from typing import BinaryIO, cast
+from typing import BinaryIO, Literal, cast
 
 from pydantic import BaseModel
 
@@ -35,8 +35,10 @@ from ..inspection import (
 from ..models.entity import EntityTypePrefix
 from ..reporting import render_markdown, render_terminal
 from ..sources import BUNDLED_STANDARD_SOURCE
+from . import _describe
 from ._arguments import build_parser
-from ._output import error_type, write_json_error, write_json_result
+from ._output import write_json_error, write_json_result
+from ._schema import error_type
 from ._text import (
     print_diff_detail_text,
     print_diff_text,
@@ -96,14 +98,14 @@ def _dump_bundled(args: argparse.Namespace, *, machine: bool) -> None:
         print(f"Wrote v{version} to {output}")
 
 
-def _parse_entity_prefix(value: str) -> tuple[int, ...]:
+def _parse_entity_prefix(value: str) -> EntityTypePrefix:
     try:
         fields = tuple(int(part) for part in value.split("."))
     except ValueError as error:
         raise ValueError("--entity-prefix must be dotted decimal fields, such as 1.3.153") from error
     if not 3 <= len(fields) <= 7 or any(field < 0 for field in fields):
         raise ValueError("--entity-prefix must contain 3 through 7 nonnegative dotted fields")
-    return fields
+    return EntityTypePrefix.from_values(fields)
 
 
 def _compare_result(args: argparse.Namespace) -> EditionDiff:
@@ -288,11 +290,18 @@ def _handle_api_command(command: str, args: argparse.Namespace, machine: bool, a
         for label, count in info.counts.model_dump().items():
             print(f"{label}: {count}")
     elif command == "describe":
-        description = api.describe(cast(str, args.entity))
+        code = _describe.read_code(args)
+        description = api.describe_exact(code) if args.exact else api.describe(code)
         if machine:
             write_json_result(command, description)
         else:
-            print(description.qualified_description if args.qualified else description.description)
+            print(description.display_description if args.qualified else description.description)
+            if description.unresolved_components:
+                missing = ", ".join(description.unresolved_components)
+                print(
+                    f"Unknown fields: {missing}. Matched depth {description.matched_depth}/7.",
+                    file=sys.stderr,
+                )
     elif command == "search":
         limit = cast(int, args.limit)
         results = api.search(cast(str, args.query), limit=None if limit == 0 else limit)
@@ -339,7 +348,7 @@ def _handle_api_command(command: str, args: argparse.Namespace, machine: bool, a
                 print(f"{choice.value}: {choice.description}{suffix}")
 
 
-def _handle_command(command: str, args: argparse.Namespace, machine: bool) -> None:
+def _handle_command(command: str, args: argparse.Namespace, machine: bool) -> Literal[0, 2]:
     if args.warmup and command in {"versions", "dump", "history", "compare", "key"}:
         raise ValueError("--warmup applies only to commands that load an edition API")
     if command == "versions":
@@ -400,7 +409,12 @@ def _handle_command(command: str, args: argparse.Namespace, machine: bool) -> No
                     f"Warmed {result.backend} for {result.title} ({result.date}): {count}",
                     file=sys.stderr,
                 )
+        if command == "describe" and args.jsonl:
+            if args.entity or args.qualified or args.output_format is not None:
+                raise ValueError("--jsonl reads stdin and writes JSON Lines. Use it alone or with --exact.")
+            return _describe.process_lines(api, exact=args.exact)
         _handle_api_command(command, args, machine, api)
+    return 0
 
 
 def _configure_cli_output_encoding() -> None:
@@ -413,7 +427,7 @@ def _configure_cli_output_encoding() -> None:
 
 def _text_error_message(error: SisoRef010Error) -> str:
     """Include candidate labels from structured ambiguity errors in text mode."""
-    message = str(error)
+    message = _describe.cli_message(error)
     candidates = error.context.get("candidate_descriptions")
     if isinstance(candidates, (tuple, list)) and candidates:
         descriptions = cast(tuple[object, ...] | list[object], candidates)
@@ -437,12 +451,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser(json_errors=requested_format == "json")
     args = parser.parse_args(arguments)
     command = cast(str, args.command)
-    machine = cast(str, args.output_format) == "json"
+    machine = cast(str | None, args.output_format) == "json"
     try:
-        _handle_command(command, args, machine)
+        return _handle_command(command, args, machine)
     except SisoRef010Error as exc:
         if machine:
-            write_json_error(str(exc), error_type(exc), command, exc)
+            write_json_error(_describe.cli_message(exc), error_type(exc), command, exc)
             parser.exit(2)
         parser.exit(2, f"{parser.prog}: error: {_text_error_message(exc)}\n")
     except (ValueError, TypeError, OSError) as exc:
@@ -456,4 +470,3 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             print("\nInterrupted.", file=sys.stderr)
         return 130
-    return 0

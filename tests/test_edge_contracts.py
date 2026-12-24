@@ -12,7 +12,7 @@ from siso_ref010 import EntityType, EntityTypePrefix, SisoRef010API, SisoRef010T
 from siso_ref010._references import referenced_tables
 from siso_ref010.catalog import ReferenceCatalog
 from siso_ref010.cli import main
-from siso_ref010.cli._output import error_type as _error_type
+from siso_ref010.cli._schema import error_type
 from siso_ref010.models.entity import (
     create_entity_domain_from_number,
     create_entity_kind_from_number,
@@ -119,10 +119,10 @@ def test_public_catalog_and_cli_error_edges(
     api = SisoRef010API()
     with pytest.raises(SisoRef010TypeError):
         api.choices("countries", object())  # type: ignore[arg-type]
-    assert _error_type(TypeError()) == "TypeError"
-    assert _error_type(ValueError()) == "ValueError"
-    assert _error_type(IndexError()) == "IndexError"
-    assert _error_type(RuntimeError()) == "RuntimeError"
+    assert error_type(TypeError()) == "TypeError"
+    assert error_type(ValueError()) == "ValueError"
+    assert error_type(IndexError()) == "IndexError"
+    assert error_type(RuntimeError()) == "RuntimeError"
 
     missing = tmp_path / "missing.xml"
     with pytest.raises(SystemExit) as exit_code:

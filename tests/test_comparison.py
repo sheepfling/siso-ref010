@@ -6,7 +6,7 @@ from hashlib import sha256
 
 import pytest
 
-from siso_ref010 import SisoRef010API, SisoRef010ValueError
+from siso_ref010 import EntityType, EntityTypePrefix, SisoRef010API, SisoRef010ValueError
 from siso_ref010.cli import main
 from siso_ref010.cli._text import print_history_text
 from siso_ref010.comparison import (
@@ -100,7 +100,14 @@ def comparison_source() -> MemorySource:
 
 def test_entity_history_reports_presence_and_effective_description(comparison_source: MemorySource) -> None:
     history = SisoRef010API.entity_history("1.1.1.2.4.0.0", source=comparison_source, versions=(1, 2))
+    assert (
+        SisoRef010API.entity_history((1, 1, 1, 2, 4, 0, 0), source=comparison_source, versions=(1, 2))
+        == history
+    )
     assert history.kind == "entity"
+    assert history.entity is not None
+    assert history.entity == EntityType(1, 1, 1, 2, 4, 0, 0)
+    assert SisoRef010API.entity_history(history.entity, source=comparison_source, versions=(1, 2)) == history
     assert [point.present for point in history.points] == [True, True]
     assert history.points[0].description == "Old category"
     assert history.points[1].description == "Tracked entry"
@@ -108,8 +115,18 @@ def test_entity_history_reports_presence_and_effective_description(comparison_so
     assert history.points[1].matched_path == (1, 1, 1, 2, 4)
 
 
+def test_compare_accepts_typed_prefixes_and_text(comparison_source: MemorySource) -> None:
+    prefix = EntityTypePrefix(kind=1, domain=1, country=1, category=2)
+    compare = SisoRef010API.compare_editions
+    expected = compare(1, 2, source=comparison_source, entity_prefix=(1, 1, 1, 2))
+    assert expected.changes
+    assert compare(1, 2, source=comparison_source, entity_prefix=prefix) == expected
+    assert compare(1, 2, source=comparison_source, entity_prefix="1.1.1.2") == expected
+
+
 def test_enumeration_history_resolves_scalar_and_range_values(comparison_source: MemorySource) -> None:
     value = SisoRef010API.enumeration_history(90, 1, source=comparison_source, versions=(1, 2))
+    assert value.entity is None
     table = SisoRef010API.enumeration_history(90, source=comparison_source, versions=(1, 2))
     range_value = SisoRef010API.enumeration_history(90, 11, source=comparison_source, versions=(1, 2))
     assert [point.description for point in value.points] == ["Old value", "Updated value"]

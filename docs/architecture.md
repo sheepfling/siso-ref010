@@ -31,11 +31,16 @@ flowchart LR
   projection. `catalog.py` exports the catalog API and reads the bundled
   versions from the index. Building the index only needs `snapshots.py`
   and must work without those constants.
+- `models/_fields.py` defines the wire order, widths and decimal syntax.
+  `models/_inputs.py` normalizes complete codes and contiguous prefixes.
 - `models/entity.py` defines the seven-field DIS `EntityType` and its key,
-  string, and byte representations.
+  string, and byte representations. It owns `EntityInput` for lookup calls.
 - `models/codes.py` defines nominal integer types so kind, country, domain, and
   hierarchy-code mappings remain distinct to static type checkers.
 - `api.py` combines catalog operations into immutable Pydantic results.
+  Each API caches up to 512 `EntityDescription` results by numeric fields.
+  A lookup returns a fresh result with the caller's entity and independent
+  field tracking. The first lookup after a catalog rebuild replaces the cache.
 - `query_backend.py` defines the swappable source-record query contract and the
   default in-memory implementation with per-field postings and range indexes.
 - `inspection.py` queries the preserved edition source model for table, row,
@@ -43,8 +48,8 @@ flowchart LR
 - `comparison.py` builds histories and identity-aware pairwise differences by
   reading editions through the versioned source interface.
 - `cli/` is a one-way adapter over the Python API. The public package does not
-  import it. `arguments.py` builds the command parser, `app.py` dispatches and
-  handles process exits, `text.py` presents human output, and `output.py`
+  import it. `_arguments.py` builds the command parser, `_app.py` dispatches and
+  handles process exits, `_text.py` presents human output, and `_output.py`
   serializes JSON results and errors. The current `argparse` frontend has no
   extra runtime dependencies; a Typer/Rich frontend can replace these adapters
   without changing the API result models.
@@ -62,10 +67,16 @@ bytes by version; the parser constructs the source model; the projection builds
 the lookup view. `SisoRef010API.iter_editions()` applies one query to selected
 versions without eagerly parsing every edition.
 
-Exact lookup and hierarchy choices use the mapping indexes in
-`ReferenceCatalog`. Structured entity searches go through the independent
+Descriptions and hierarchy choices use the mapping indexes in
+`ReferenceCatalog`. The inspector resolves a code by following matching
+branches in source order, including generic country entries and references.
+It indexes the kind and country tables on first use. A single description
+does not materialize the full set of edition rows.
+
+Structured entity searches go through the independent
 `EntityQueryBackend` protocol. `MappingEntityQueryBackend` is the default and
-indexes each entity-code field separately while retaining stable source order.
+scans rows until warmup, retaining at most the last limited page. Warmup
+releases that page and indexes each field while retaining source order.
 Bundled `CatalogData` projections use a `WeakValueDictionary`: live catalogs can
 share an immutable projection, while unused editions can be released. Each catalog
 instance keeps its own mutable query caches.

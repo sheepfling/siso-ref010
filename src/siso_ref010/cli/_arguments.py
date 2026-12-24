@@ -38,7 +38,7 @@ def _output_options(
     include_text: bool = True,
 ) -> None:
     group = parser.add_mutually_exclusive_group()
-    default = "text" if root else argparse.SUPPRESS
+    default = None if root else argparse.SUPPRESS
     group.add_argument(
         "--json",
         dest="output_format",
@@ -59,7 +59,13 @@ def _output_options(
 
 
 def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
-    parser = _ArgumentParser(description=__doc__, epilog="Python API: from siso_ref010 import SisoRef010API")
+    parser = _ArgumentParser(
+        description="Look up DIS Entity Types and inspect SISO-REF-010 editions offline.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Examples\n  %(prog)s describe 1 3 153 6 4 2 0\n  %(prog)s query --kind 1 --country 153"
+        "\n  %(prog)s inspect tables --query 'PDU Type'\n  %(prog)s list categories 1 3 153"
+        "\n\nPython API: from siso_ref010 import SisoRef010API",
+    )
     parser.json_errors = json_errors
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     standard_source = parser.add_mutually_exclusive_group()
@@ -74,8 +80,23 @@ def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
     )
     _output_options(parser, root=True)
     commands = parser.add_subparsers(dest="command", required=True)
-    describe = commands.add_parser("describe", help="Describe a seven-field entity type")
-    describe.add_argument("entity")
+    describe = commands.add_parser(
+        "describe",
+        help="Describe a seven-field entity type",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Examples\n  %(prog)s 1.3.153.6.4.2.0\n  %(prog)s 1 3 153 6 4 2 0 --qualified"
+        "\n  %(prog)s --wire 0103009906040200\n  %(prog)s --jsonl < entities.jsonl",
+    )
+    describe.add_argument(
+        "entity", nargs="*", help="Dotted code or kind domain country category subcategory specific extra"
+    )
+    inputs = describe.add_mutually_exclusive_group()
+    inputs.add_argument("--key", help="Signed, unsigned or hexadecimal packed key")
+    inputs.add_argument("--wire", help="Eight network-order bytes in hexadecimal")
+    inputs.add_argument(
+        "--jsonl", action="store_true", help="Read JSON strings or integer arrays from stdin, one per line"
+    )
+    describe.add_argument("--exact", action="store_true", help="Reject unknown and unspecified fields")
     describe.add_argument(
         "--qualified", action="store_true", help="Use full description in text/default output"
     )
@@ -83,7 +104,7 @@ def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
     search.add_argument("query")
     search.add_argument("--limit", type=int, default=20, help="Maximum results, 0 means all (default: 20)")
     query = commands.add_parser("query", help="Filter entity records by code fields and description text")
-    query.add_argument("--entity-kind", type=int, help="DIS entity kind code")
+    query.add_argument("--entity-kind", "--kind", type=int, help="DIS entity kind code")
     query.add_argument("--domain", type=int, help="DIS domain code")
     query.add_argument("--country", type=int, help="DIS country code")
     query.add_argument("--category", type=int, help="DIS category code")

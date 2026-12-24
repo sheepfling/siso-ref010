@@ -16,9 +16,19 @@ import pytest
 from pydantic import BaseModel
 
 import siso_ref010
-from siso_ref010 import DomainCode, EntityType, EntityTypePrefix, KindCode, SisoRef010API, api, parsing
+from siso_ref010 import (
+    DomainCode,
+    EntityType,
+    EntityTypePrefix,
+    KindCode,
+    SisoRef010API,
+    api,
+    inspection,
+    parsing,
+)
 from siso_ref010.api import EditionAPI
-from siso_ref010.catalog import ReferenceCatalog
+from siso_ref010.catalog import QualifiedLabels, ReferenceCatalog, SearchPath
+from siso_ref010.models import entity
 from siso_ref010.models.entity import EntityFields, EntityPrefixFields, EntityPrefixValues
 from siso_ref010.models.standard import EntityTypeStandard
 from siso_ref010.parsing import EntityTypeXmlParser, PathInput, xml
@@ -118,6 +128,10 @@ def test_package_reexports_are_public_at_source() -> None:
     for name in ("BundledEdition", "EnumerationNameResolution", "EnumerationNameStatus"):
         assert name in api.__all__
     assert siso_ref010.BundledEdition is api.BundledEdition
+    assert siso_ref010.EntityInput is api.EntityInput is entity.EntityInput
+    assert siso_ref010.EntityResolution is api.EntityResolution is inspection.EntityResolution
+    assert siso_ref010.ResolutionStatus is api.ResolutionStatus is inspection.ResolutionStatus
+    assert siso_ref010.EntityLookupError is api.EntityLookupError
 
 
 def test_encoding_preserves_entity_key_types() -> None:
@@ -274,6 +288,23 @@ def test_domain_rows_keep_named_choices_and_legacy_mapping_keys() -> None:
     labels = catalog.get_all_domains()
     assert labels.pop(key) == "Surface"
     assert catalog.data.domains[key] == "Surface"
+
+
+def test_catalog_search_preserves_named_results_and_tuple_unpacking() -> None:
+    catalog = ReferenceCatalog(
+        EntityTypeXmlParser.from_string(
+            '<ebv><cet name="Entity Types"><entity kind="1" domain="3" country="153">'
+            '<category value="6" description="Example"/></entity></cet></ebv>'
+        )
+    )
+    entity = EntityType(1, 3, 153, 6, 0, 0, 0)
+    labels: QualifiedLabels = catalog.qualified_labels(entity)
+    assert labels.legacy == catalog.get_description_of(entity, fully_qualified=True)
+    assert "Unspecified" in labels.display
+    assert labels == (labels.legacy, labels.display)
+    path: SearchPath = catalog.search_paths("Example")[entity.to_key(signed=False)]
+    assert path == (4, ("Example",))
+    assert path.depth == 4 and path.labels == ("Example",)
 
 
 def test_entity_factories_preserve_subclass() -> None:

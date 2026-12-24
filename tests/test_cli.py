@@ -13,7 +13,7 @@ from siso_ref010.sources import BUNDLED_STANDARD_SOURCE
 def test_describe(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--standard-version", "37", "describe", "1.3.153.6.4.2.0", "--qualified"]) == 0
     assert (
-        capsys.readouterr().out.strip().endswith("De Zeven Provincien Class / F803 Tromp / Unknown extra 0")
+        capsys.readouterr().out.strip().endswith("De Zeven Provincien Class / F803 Tromp / Unspecified extra")
     )
 
 

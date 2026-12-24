@@ -1,4 +1,4 @@
-# Consume SISO-REF-010 data
+# Simulation lookup cookbook
 
 This example shows a small application using an edition to interpret a DIS
 Entity Type code. It uses only the public Python API and bundled data.
@@ -7,44 +7,94 @@ Entity Type code. It uses only the public Python API and bundled data.
 
 From the repository root:
 
-    python -m pip install -e .
-    python -m examples.entity_type_consumer
-    python -m examples.entity_type_consumer --standard-version 35
-    python -m examples.entity_type_consumer --entity-type 1.2.225.1.3.255.0
+```sh
+python -m pip install -e .
+python -m examples.entity_type_consumer
+python -m examples.entity_type_consumer --standard-version 35
+python -m examples.entity_type_consumer --entity-type 1.2.225.1.3.255.0
+```
 
-The last command uses a code with an unrecognized component. The example
-reports what matched and which field is unresolved; it does not replace the
-input with a nearby match.
+The last command shows which fields resolved and where the unknown value occurs.
 
-## Use the API
+## Read the Entity Type field
 
-Select the edition your application has agreed to use, then inspect a complete
-seven-field code:
+Choose the edition agreed on by the simulation participants. Reuse one API
+instance for that edition. The eight bytes below represent just the network-order
+Entity Type field. The caller extracts that field from the PDU.
 
-    from siso_ref010 import EntityType, SisoRef010API
-    from siso_ref010.inspection import ResolutionStatus
+```python
+from siso_ref010 import SisoRef010API
 
-    api = SisoRef010API.bundled(37)
-    code = EntityType.from_string("1.2.225.1.3.3.4")
-    result = api.explain_entity(code)
-    resolution = result.resolution
+api = SisoRef010API.bundled(37)
+wire = bytes.fromhex("0103009906040200")
+item = api.describe_bytes(wire)
+assert item.entity.to_bytes() == wire
+assert item.description == "F803 Tromp"
+assert item.unspecified_components == ("extra",)
+print(item.display_description)
+```
 
-    if resolution.status is ResolutionStatus.EXACT:
-        print(result.qualified_description)
+Keep the original `item.entity` for forwarding, logging or comparison. A label
+can describe only the matched part of a code. For a packed key, use
+`api.describe_key(key)`. For decoded fields, pass a tuple to `api.describe()`.
+
+## Require a complete match
+
+In v37, changing the last byte to 255 leaves the same short label but makes
+extra unknown. Use the status when displaying partial results. For a workflow
+that requires every field to resolve, call `describe_exact()`.
+
+```python
+from siso_ref010 import SisoRef010Error
+
+unknown = api.describe((1, 3, 153, 6, 4, 2, 255))
+assert not unknown.is_exact and unknown.matched_depth == 6
+assert unknown.unresolved_components == ("extra",)
+
+try:
+    api.describe_exact(unknown.entity)
+except SisoRef010Error as error:
+    assert error.code == "entity_not_exact"
+    print(error.context["unresolved_components"])
+```
+
+For source evidence use `api.explain_entity(unknown.entity)`. Check
+`resolution.match_modes` on the explanation if the application has specific
+rules for generic countries, ranges or referenced rows.
+
+## Process a stream
+
+Pass an iterator of numeric codes from your decoder. This example keeps the
+input order, reports the rejected row and continues through the next good row.
+
+```python
+from siso_ref010 import EntityLookupError
+
+complete = (1, 2, 225, 1, 3, 3, 4)
+feed = iter([complete, unknown.entity.as_tuple(), complete])
+for result in api.iter_descriptions(feed, exact=True, errors="collect"):
+    if isinstance(result, EntityLookupError):
+        print(result.index, result.code, result.context)
     else:
-        print(resolution.human_outcome)
-        print("Unresolved fields:", resolution.unresolved_components)
+        print(result.entity, result.description)
+```
 
-EntityType validates and preserves the numeric fields. explain_entity()
-returns the resolution status, matched hierarchy, and any unspecified or
-unresolved fields. Check the status before treating a description as the
-meaning of the complete code: a matched hierarchy can describe only a known
-ancestor.
+For finite batches, `api.describe_many()` returns a tuple. For shell pipelines
+use [JSON Lines](cli.md#stream-json-lines).
 
-EntityType.to_bytes() returns the eight bytes for the Entity Type field. It
-does not construct a complete DIS PDU or send data anywhere. The application
-remains responsible for its own validation and acceptance policy.
+## Browse from a search hit
 
-Use one SisoRef010API for the selected edition and reuse it. An edition is a
-data snapshot, not a DIS protocol version. See the [API guide](api.md) and
-[source provenance notes](provenance.md) for more detail.
+Search results retain both the wire representation and the source depth.
+Continue browsing from the hit without guessing how many zeros to remove.
+
+```python
+hit = api.search("F803 Tromp").hits[0]
+assert hit.source_depth == 6
+assert hit.entity == item.entity
+extras = api.children(hit)
+print(extras.items)
+```
+
+For cross-edition work, an edition identifies a data snapshot. Select the DIS
+protocol version separately in your application. See the [API guide](api.md)
+and [source provenance notes](provenance.md).
