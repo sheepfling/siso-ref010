@@ -1,5 +1,6 @@
 import json
 import pathlib
+import sys
 from io import StringIO
 
 import pytest
@@ -34,6 +35,53 @@ def test_key(capsys: pytest.CaptureFixture[str]) -> None:
     assert "Entity: 1.2.225.7.8.7.1" in capsys.readouterr().out
     assert main(["key", "--decode", "0xffffffffffffffff"]) == 0
     assert "Entity: 255.255.65535.255.255.255.255" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "command,code",
+    [
+        (["key"], "1.2.225.1.3.3.4"),
+        (["history", "--versions", "37", "--entity"], "1.2.225.1.3.3.4"),
+        (["inspect", "entity"], "1.3.153"),
+        (["inspect", "entity"], "1.3.153.6.4.2.0"),
+    ],
+)
+def test_numeric_and_dotted_cli_inputs_agree(
+    command: list[str], code: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main([*command, code, "--json"]) == 0
+    dotted = capsys.readouterr()
+    assert main([*command, *code.split("."), "--json"]) == 0
+    assert capsys.readouterr() == dotted
+
+
+def test_prefix_inspection_omits_empty_heading(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["inspect", "entity", "1", "3", "153"]) == 0
+    output = capsys.readouterr().out
+    assert "Resolved prefix — 3 of 7 components" in output
+    assert "###" not in output
+
+
+@pytest.mark.parametrize(
+    "args,hint",
+    [
+        (["describe", "1", "3", "153"], "inspect entity"),
+        (["key", "--decode", "1", "2"], "one packed key"),
+        (["inspect", "entity", "1.3", "153"], "decimal"),
+        (["list", "domains"], "list domains 1"),
+        (["list", "extras", "1", "2"], "list extras 1 2 225 1 3 3"),
+        (["list", "kinds", "1"], "list kinds"),
+    ],
+)
+def test_usage_errors_suggest_the_relevant_command(
+    args: list[str], hint: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main([*args, "--json"])
+    assert exc.value.code == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert hint in json.loads(captured.err)["error"]["message"]
 
 
 @pytest.mark.parametrize(
@@ -146,6 +194,19 @@ def test_help_points_to_the_public_python_api(capsys: pytest.CaptureFixture[str]
         main(["--help"])
     assert exc.value.code == 0
     assert "from siso_ref010 import SisoRef010API" in capsys.readouterr().out
+
+
+def test_module_help_shows_runnable_list_examples(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["siso_ref010/__main__.py"])
+    with pytest.raises(SystemExit) as exc:
+        main(["list", "--help"])
+    assert exc.value.code == 0
+    output = capsys.readouterr().out
+    assert "python -m siso_ref010 list kinds\n" in output
+    assert "python -m siso_ref010 list domains 1\n" in output
+    assert "python -m siso_ref010 list extras 1 2 225 1 3 3\n" in output
 
 
 def test_query_text_filter_coexists_with_json_output(capsys: pytest.CaptureFixture[str]) -> None:

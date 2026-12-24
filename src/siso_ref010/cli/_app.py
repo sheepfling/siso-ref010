@@ -36,7 +36,7 @@ from ..models.entity import EntityTypePrefix
 from ..reporting import render_markdown, render_terminal
 from ..sources import BUNDLED_STANDARD_SOURCE
 from . import _describe
-from ._arguments import build_parser
+from ._arguments import build_parser, entity_argument
 from ._output import write_json_error, write_json_result
 from ._schema import error_type
 from ._text import (
@@ -255,7 +255,7 @@ def _inspect_result(action: str, args: argparse.Namespace, api: SisoRef010API) -
     if action == "uuid":
         return inspector.uuid_results(cast(str, args.uuid))
     if action == "entity":
-        return api.explain_entity(cast(str, args.entity))
+        return api.explain_entity(entity_argument(args.entity))
     raise ValueError(f"Unknown inspect action: {action}")
 
 
@@ -370,7 +370,7 @@ def _handle_command(command: str, args: argparse.Namespace, machine: bool) -> Li
         if args.value is not None and args.enum_uid is None:
             raise ValueError("history --value requires --enum-uid")
         if args.entity is not None:
-            result = SisoRef010API.entity_history(args.entity, versions=args.versions)
+            result = SisoRef010API.entity_history(entity_argument(args.entity), versions=args.versions)
         else:
             result = SisoRef010API.enumeration_history(
                 cast(int, args.enum_uid), args.value, versions=args.versions
@@ -382,7 +382,12 @@ def _handle_command(command: str, args: argparse.Namespace, machine: bool) -> Li
     elif command == "compare":
         _handle_compare(args, command, machine)
     elif command == "key":
-        encoding = decode_key(cast(str, args.value)) if args.decode else encode_entity(cast(str, args.value))
+        if args.decode:
+            if len(args.value) != 1:
+                raise ValueError("Use key --decode with one packed key.")
+            encoding = decode_key(args.value[0])
+        else:
+            encoding = encode_entity(entity_argument(args.value))
         if machine:
             write_json_result(command, encoding)
         else:

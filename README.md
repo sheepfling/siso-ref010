@@ -4,74 +4,102 @@ An independent, offline Python toolkit for SISO-REF-010 and DIS Entity Types.
 Choose a standard edition, look up or query its entity codes, inspect its
 enumerations, and compare changes across editions.
 
-This repository is in pre-release hardening. The Python package code is MIT
-licensed; bundled SISO XML keeps its own source terms. See the
+This repository is in pre-release hardening. The Python code is MIT licensed.
+The bundled SISO XML keeps its own source terms. See the
 [provenance registry](src/siso_ref010/data/standards/PROVENANCE.json),
 [source notice](SISO-DATA-NOTICE.txt), and [release readiness](docs/release-readiness.md).
 
 ## Quick start
 
-Install from a checkout. Python 3.11 or newer is required. The default is the
-newest bundled edition; pass `--standard-version` when your application needs a
-specific source snapshot:
+Use Python 3.11 or newer. The numeric examples need a version newer than
+`0.1.0a0`. From a checkout, install with `python -m pip install .`. For a
+downloaded wheel, replace `.` with the path to the `.whl` file.
+
+For published builds, `python -m pip install --upgrade --pre siso-ref010`
+includes pre-releases. Check your installed version with
+`python -m siso_ref010 --version`.
+
+### Look up a code
+
+Run this in your terminal to check the installation. The expected output is
+`F-16C Block 50/52`.
 
 ```sh
-python -m pip install .
-python -m siso_ref010 versions
-python -m siso_ref010 describe 1 3 153 6 4 2 0 --qualified
+python -m siso_ref010 describe 1 2 225 1 3 3 4
 ```
 
-The same lookup through the supported Python API:
+In Python, pass the seven DIS numbers directly. Their order is kind, domain,
+country, category, subcategory, specific, extra.
 
 ```python
 from siso_ref010 import SisoRef010API
 
 api = SisoRef010API()
-fields = (1, 3, 153, 6, 4, 2, 0)
-result = api.describe(fields)
-print(result.description)  # F803 Tromp
-print(result.display_description)  # Includes the hierarchy and unspecified extra
-print(result.status, result.matched_depth)  # unspecified 6
+result = api.describe((1, 2, 225, 1, 3, 3, 4))
+print(result.description)  # F-16C Block 50/52
+print(result.is_exact)  # True
 ```
 
-Pass the seven DIS fields in order (kind, domain, country, category, subcategory,
-specific, extra). You can also pass an `EntityType` or dotted string. For a packed
-integer or the eight bytes of an Entity Type field, use `api.describe_key(key)`
-or `api.describe_bytes(data)`. For a shorter prefix, use `api.resolve_entity((1, 3, 153))`.
+Reuse `api` for subsequent lookups. It loads the newest bundled edition.
+To pin the data, use `SisoRef010API.bundled(37)` or put `--standard-version 37`
+before the CLI command. List available editions with `python -m siso_ref010 versions`.
 
-A short label can describe an ancestor. Check `result.is_exact` or use
-`api.describe_exact(fields)` when all seven fields must resolve. The
-[simulation cookbook](docs/consumer-integration.md) shows how to read wire
-bytes, check a match and process a feed one record at a time.
+### Find a code by name
 
-Prefer named arguments? Use `api.describe_fields(kind=1, domain=3, country=153,
-category=6, subcategory=4, specific=2, extra=0)`. To discover valid codes, start
-with `api.kinds()`, `api.domains(kind=1)` and `api.countries()`. The
-[lookup examples](docs/api.md#start-with-the-data-you-have) also cover
-[batch processing](docs/api.md#describe-a-batch) and enumeration discovery.
+Search returns the code alongside the label. Here the last zero fills an
+unspecified field. A short description can still be useful when only part of
+a code matches.
 
-To discover editions without loading their XML, run
-`python -m siso_ref010 versions` or use `SisoRef010API.bundled_editions()` for
-the indexed title, date, source hash, and byte length. Selecting an edition parses it when you request
-`SisoRef010API.bundled(version)`. Pin the edition when an application needs a
-reproducible source snapshot or has agreed on a specific standard edition.
+```python
+from siso_ref010 import SisoRef010API
+
+api = SisoRef010API()
+for hit in api.search("F803 Tromp").hits:
+    print(hit.entity, hit.description)  # 1.3.153.6.4.2.0 F803 Tromp
+```
+
+### Fill in a missing field
+
+If you know the first six numbers, leave the seventh out and ask for the
+available choices. Supplying zero would ask about a particular value.
+
+```python
+from siso_ref010 import SisoRef010API
+
+api = SisoRef010API()
+for choice in api.children((1, 2, 225, 1, 3, 3)).items:
+    print(choice.value, choice.description)
+```
+
+```text
+1 F-16C Block 25
+2 F-16C Block 30/32
+3 F-16C Block 40/42
+4 F-16C Block 50/52
+```
 
 ## Common tasks
 
-| Question | Python | CLI |
+| Starting point | Python | After `python -m siso_ref010` |
 | --- | --- | --- |
-| What does this complete entity code mean? | `api.describe(code)` | `describe CODE` |
-| Did every field resolve? | `api.describe_exact(code)` | `describe CODE --exact` |
-| How do I read a feed? | `api.iter_descriptions(codes)` | `describe --jsonl` |
-| Which categories are available? | `api.categories(1, 3, 153)` | `list categories 1 3 153` |
-| How does a shorter prefix resolve? | `api.resolve_entity(prefix)` | `inspect entity PREFIX` |
-| Which records match these fields? | `api.query_entities(country=153, text="Tromp")` | `query --country 153 --text Tromp` |
-| What changed between editions? | `api.compare_editions(35, 37)` | `compare 35 37` |
+| Name | `api.search("F803 Tromp")` | `search "F803 Tromp"` |
+| Dotted code | `api.describe("1.2.225.1.3.3.4")` | `describe 1.2.225.1.3.3.4` |
+| All fields must match | `api.describe_exact(code)` | `describe 1 2 225 1 3 3 4 --exact` |
+| Eight network-order bytes | `api.describe_bytes(data)` | `describe --wire 010200e101030304` |
+| Packed integer | `api.describe_key(key)` | `describe --key 0x010200e101030304` |
+| Prefix | `api.resolve_entity((1, 3, 153))` | `inspect entity 1 3 153` |
+| Next field | `api.categories(1, 3, 153)` | `list categories 1 3 153` |
+| Independent fields | `api.query_entities(country=153, text="Tromp")` | `query --country 153 --text Tromp` |
+| Enumeration | `api.resolve_enumeration("DIS-PDU Type", 1)` | `inspect resolve "DIS-PDU Type" 1` |
+| Stream of codes | `api.iter_descriptions(codes)` | `describe --jsonl` |
+| Edition changes | `api.compare_editions(35, 37)` | `compare 35 37` |
 
-Pin the edition in scripts and automated runs. The default is the newest
-bundled edition. CLI output is human-readable by default; add `--json` for the
-versioned machine-readable contract. See the [Python API](docs/api.md) and
-[CLI guide](docs/cli.md).
+Try the [runnable Python example](examples/api_usage.py) with
+`python -m examples.api_usage` from the repository root. See the
+[Python guide](docs/api.md#start-with-the-data-you-have) for named fields,
+the [simulation cookbook](docs/consumer-integration.md) for wire data and
+[batch processing](docs/api.md#describe-a-batch), and the
+[CLI guide](docs/cli.md) for JSON output.
 
 ## Inspect source XML
 
@@ -88,7 +116,7 @@ standard = EntityTypeXmlParser.from_bytes(BUNDLED_STANDARD_SOURCE.read_xml(37))
 entity_kinds = standard.enumeration("Entity Kind")
 catalog = ReferenceCatalog(standard)
 print(entity_kinds.entries[0].description)
-print(catalog.search_description("F803"))
+print(catalog.search_description("F803 Tromp"))
 ```
 
 The [parser guide](docs/parser.md) describes the retained source model. Use

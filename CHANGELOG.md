@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Accept separate numeric fields in `inspect entity`, `key` and `history --entity`.
+  Show collection-specific `list` examples in help and error messages.
+- Walk through exact lookups, name searches, prefix choices and wire bytes in the
+  quick start, Python examples and CLI guide.
 - Add named fields to edition iteration, entity and prefix tuples, and domain rows. Indexing, tuple equality and unpacking still work. Breaking change for direct typed construction of `CatalogData`. The `domain_rows` type now requires `siso_ref010.projection.DomainRow(kind, choice)`. Replace exact `type(result) is tuple` checks with `isinstance(result, tuple)`.
 - Read edition numbers lazily. Pass a tuple to `iter_editions` if later changes to a mutable version list should be ignored. Search hits now share source metadata with inspected values.
 - Expose named `SearchPath` and `QualifiedLabels` results from the catalog.

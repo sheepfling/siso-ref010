@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import NoReturn, get_args
+from typing import Final, NoReturn, get_args
 
 from .._version import __version__
 from ..api import Collection
@@ -18,7 +20,25 @@ from ..comparison import (
     SemanticMeaning,
 )
 from ..inspection import DiagnosticSeverity, EditionValueKind
+from ..models._fields import NAMES
 from ._output import write_json_error
+
+_EXAMPLE: Final[str] = "1 2 225 1 3 3 4"
+_CODE_HELP: Final[str] = f"Dotted code or seven decimal fields: {' '.join(NAMES)}"
+
+
+def entity_argument(parts: Sequence[str]) -> str | list[int]:
+    """Leave dotted text intact and pass separate fields to the API at their original depth."""
+    if len(parts) == 1:
+        return parts[0]
+    if not all(part.isascii() and part.isdecimal() for part in parts):
+        raise ValueError("Use one dotted code or separate unsigned decimal fields.")
+    return [int(part) for part in parts]
+
+
+def list_example(collection: Collection) -> str:
+    """Show exactly the parents required for the selected collection."""
+    return " ".join(["list", collection.value, *_EXAMPLE.split()[: collection.parent_count]])
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -60,9 +80,12 @@ def _output_options(
 
 def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
     parser = _ArgumentParser(
+        # Older argparse versions display __main__.py for a module invocation.
+        prog="python -m siso_ref010" if Path(sys.argv[0]).name == "__main__.py" else None,
         description="Look up DIS Entity Types and inspect SISO-REF-010 editions offline.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="Examples\n  %(prog)s describe 1 3 153 6 4 2 0\n  %(prog)s query --kind 1 --country 153"
+        epilog=f"Examples\n  %(prog)s describe {_EXAMPLE}\n  %(prog)s search 'F803 Tromp'"
+        "\n  %(prog)s query --kind 1 --country 153"
         "\n  %(prog)s inspect tables --query 'PDU Type'\n  %(prog)s list categories 1 3 153"
         "\n\nPython API: from siso_ref010 import SisoRef010API",
     )
@@ -84,12 +107,10 @@ def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
         "describe",
         help="Describe a seven-field entity type",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="Examples\n  %(prog)s 1.3.153.6.4.2.0\n  %(prog)s 1 3 153 6 4 2 0 --qualified"
+        epilog=f"Examples\n  %(prog)s {_EXAMPLE} --exact\n  %(prog)s 1.3.153.6.4.2.0 --qualified"
         "\n  %(prog)s --wire 0103009906040200\n  %(prog)s --jsonl < entities.jsonl",
     )
-    describe.add_argument(
-        "entity", nargs="*", help="Dotted code or kind domain country category subcategory specific extra"
-    )
+    describe.add_argument("entity", nargs="*", help=_CODE_HELP)
     inputs = describe.add_mutually_exclusive_group()
     inputs.add_argument("--key", help="Signed, unsigned or hexadecimal packed key")
     inputs.add_argument("--wire", help="Eight network-order bytes in hexadecimal")
@@ -114,22 +135,28 @@ def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
     query.add_argument("--text", help="Case-insensitive text in source descriptions or hierarchy paths")
     query.add_argument("--limit", type=int, default=100, help="Maximum results, 0 means all")
     query.add_argument("--offset", type=int, default=0, help="Skip this many matching records")
-    listing = commands.add_parser("list", help="List choices beneath a parent prefix")
+    listing = commands.add_parser(
+        "list",
+        help="List choices beneath a parent prefix",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Examples\n"
+        + "\n".join(f"  {parser.prog} {list_example(collection)}" for collection in Collection),
+    )
     listing.add_argument("collection", choices=tuple(Collection))
     listing.add_argument(
         "parents",
         nargs="*",
         type=int,
-        help="Required parents: kind domain country category subcategory specific",
+        help=f"Supply only the preceding fields in order: {', '.join(NAMES[:-1])}",
     )
     key = commands.add_parser("key", help="Encode an entity or decode a decimal/0x 64-bit key")
-    key.add_argument("value")
-    key.add_argument("--decode", action="store_true")
+    key.add_argument("value", nargs="+", help=_CODE_HELP)
+    key.add_argument("--decode", action="store_true", help="Decode one decimal or 0x-prefixed key")
     info = commands.add_parser("info", help="Source, version and actual catalog counts")
     versions = commands.add_parser("versions", help="List bundled SISO-REF-010 editions")
     history = commands.add_parser("history", help="Inspect one entity or enumeration value across editions")
     history_target = history.add_mutually_exclusive_group(required=True)
-    history_target.add_argument("--entity", help="Seven-field entity code, for example 1.3.153.6.4.2.0")
+    history_target.add_argument("--entity", nargs="+", help=_CODE_HELP)
     history_target.add_argument("--enum-uid", type=int, help="Enumeration table UID")
     history.add_argument("--value", type=int, help="Enumeration value (requires --enum-uid)")
     history.add_argument("--versions", nargs="+", type=int, help="Editions to inspect; defaults to all")
@@ -229,7 +256,7 @@ def build_parser(*, json_errors: bool = False) -> _ArgumentParser:
     uuid_lookup = inspection.add_parser("uuid", help="Find source values by UUID")
     uuid_lookup.add_argument("uuid")
     entity = inspection.add_parser("entity", help="Explain the hierarchy path for one entity code")
-    entity.add_argument("entity")
+    entity.add_argument("entity", nargs="+", help="Dotted code or one to seven decimal fields in DIS order")
     dump = commands.add_parser("dump", help="Write original XML bytes from bundled editions")
     dump.add_argument("version", nargs="?", type=int, help="Edition number to write to stdout or --output")
     dump.add_argument("--all", action="store_true", help="Write every bundled edition")

@@ -1,33 +1,79 @@
 # Command line
 
-Run `siso-ref010` or `python -m siso_ref010`. Start with help:
+Run `siso-ref010` or `python -m siso_ref010`. Use `--help` at any level,
+including `python -m siso_ref010 list --help` for examples of each collection.
+
+## From a prefix to a complete code
+
+Suppose your decoder gives you six fields. Inspect the prefix and list the
+possible values of the last field.
 
 ```sh
-python -m siso_ref010 --help
-python -m siso_ref010 versions
-python -m siso_ref010 --standard-version 37 describe 1.3.153.6.4.2.0
+python -m siso_ref010 inspect entity 1 2 225 1 3 3
+python -m siso_ref010 list extras 1 2 225 1 3 3
 ```
 
-Use `--standard-version VERSION` to choose a bundled edition, or `--xml PATH`
-to read a separate XML file. `--warmup` builds entity-query indexes before a
-query. The default edition is the newest one in the bundle.
+In v37, the first command identifies the F-16C and reports that extra was
+omitted. The second shows the four choices.
+
+```text
+1: F-16C Block 25
+2: F-16C Block 30/32
+3: F-16C Block 40/42
+4: F-16C Block 50/52
+```
+
+Choose `4` for Block 50/52. Require a complete match, then encode the same
+numbers to get the network-order bytes `010200e101030304`.
+
+```sh
+python -m siso_ref010 --standard-version 37 describe 1 2 225 1 3 3 4 --exact
+python -m siso_ref010 key 1 2 225 1 3 3 4
+```
+
+To see why the edition matters, compare this code across two editions.
+
+```sh
+python -m siso_ref010 history --entity 1 2 225 1 3 3 4 --versions 35 37
+```
+
+Edition 35 recognizes the F-16C but leaves extra 4 unknown. Edition 37
+identifies the specific variant. The default for single-edition commands
+is the newest bundled edition. Put `--standard-version VERSION` or `--xml PATH`
+before the command to choose another source.
+
+## Start from a name
+
+Search for a label, then paste the dotted result into `describe`. The
+qualified label shows that the final zero means an unspecified extra here.
+
+```sh
+python -m siso_ref010 search "F803 Tromp"
+python -m siso_ref010 describe 1.3.153.6.4.2.0 --qualified
+```
 
 ## Commands
 
 | Command | Purpose |
 | --- | --- |
+| `versions` | List bundled editions without loading their XML. |
+| `info` | Show the installed version, selected data source and catalog counts. |
 | `describe CODE` | Describe a complete seven-field DIS entity code. |
 | `query [filters]` | Filter by any combination of entity fields and text. |
 | `search TEXT` | Search entity descriptions. |
 | `list COLLECTION [PARENTS...]` | List choices below an entity prefix. |
 | `inspect ...` | Inspect source tables, values, ranges, UUIDs, or diagnostics. |
-| `history ...` | Follow an entity or enumeration value across editions. |
+| `history --entity CODE` or `history --enum-uid UID` | Follow an entity or enumeration value across editions. |
 | `compare FROM TO` | Summarize or inspect differences between editions. |
 | `key VALUE` | Encode or decode a DIS entity key. |
 | `dump VERSION` | Write the original XML bytes for an edition. |
 
-Use `inspect entity PREFIX` for a one-to-seven-field code prefix. `describe`
-requires all seven fields and reports an error for an incomplete code.
+Use separate numbers or one dotted code for `describe`, `key` and
+`history --entity`. All three take seven fields in DIS order. For a prefix,
+`inspect entity` accepts either form with one through seven fields.
+Use separate numbers for `list` parents and dotted text for
+`compare --entity-prefix`. Use `--warmup` before `query` to build its indexes
+in advance.
 
 Use `inspect report --format markdown` for a readable edition report, and add
 `--audit` to include source rows and individual findings. Comparison output
@@ -43,7 +89,6 @@ Choose one input form. The first three commands describe the same Entity Type.
 python -m siso_ref010 describe 1 3 153 6 4 2 0 --qualified
 python -m siso_ref010 describe --key 0x0103009906040200
 python -m siso_ref010 describe --wire 0103009906040200
-python -m siso_ref010 --standard-version 37 describe 1 2 225 1 3 3 4 --exact
 python -m siso_ref010 query --kind 1 --country 153 --text Tromp
 ```
 
